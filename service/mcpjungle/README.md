@@ -1,6 +1,6 @@
 # MCPJungle
 
-本目录记录两套互相独立的 MCPJungle，状态快照采集于 2026-11-02。CLI 的 `--registry` 使用服务根地址；MCP 客户端使用 `/mcp` 网关。工具和提示词的完整启禁状态见 [Local 快照](local-state.md) 和 [Shared 快照](shared-state.md)。状态会随上游工具更新而变化。
+本目录记录两套互相独立的 MCPJungle。CLI 的 `--registry` 使用服务根地址；MCP 客户端使用 `/mcp` 网关。工具和提示词的完整启禁状态及采集日期见 [Local 快照](local-state.md) 和 [Shared 快照](shared-state.md)。状态会随上游工具更新而变化。
 
 ## Shared：远程 Docker
 

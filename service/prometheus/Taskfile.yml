@@ -14,21 +14,10 @@ tasks:
       - docker tag docker.sparkcr.cn/prom/prometheus prom/prometheus
       - docker compose up -d --pull never
 
-  certificate:
-    desc: Issue and upload the Prometheus TLS certificate
-    cmds:
-      - mkdir -p certs
-      - defer: rm -rf certs
-      - step ca certificate prometheus.docker certs/cert.pem certs/key.pem --force
-      - step ca root certs/ca.pem --force
-      - docker cp certs {{.CONTAINER}}:/etc/prometheus
-      - docker exec --user 0 {{.CONTAINER}} sh -c 'chown -R 65534:65534 /etc/prometheus/certs && chmod 600 /etc/prometheus/certs/key.pem'
-      - task: reload
-
   open:
     desc: Open Prometheus homepage in browser
     vars:
-      URL: https://prometheus.docker:443
+      URL: http://prometheus.docker:9090
     cmds:
       - cmd: cmd /c start "" "{{.URL}}"
         platforms: [windows]
@@ -41,9 +30,9 @@ tasks:
     desc: Reload Prometheus configuration
     cmds:
       - docker cp prometheus.yml {{.CONTAINER}}:/etc/prometheus
-      - docker cp web.yml {{.CONTAINER}}:/etc/prometheus
       - docker cp scrapes {{.CONTAINER}}:/etc/prometheus
-      - docker cp rules {{.CONTAINER}}:/etc/prometheus
+      - if [ -d rules ]; then docker cp rules {{.CONTAINER}}:/etc/prometheus; fi
+      - docker exec {{.CONTAINER}} promtool check config /etc/prometheus/prometheus.yml
       - docker compose kill --signal HUP
 
   logs:

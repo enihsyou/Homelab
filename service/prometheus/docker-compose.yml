@@ -26,8 +26,7 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
-      - --web.config.file=/etc/prometheus/web.yml
-      - --web.listen-address=:443
+      - --web.listen-address=:9090
 
 networks:
   docker:

@@ -1,26 +1,18 @@
 # Shared MCPJungle 状态快照
 
-采集日期：2026-11-02。列表仅列出采集时全局启用的项目；当时存在但未列出的项目均为禁用状态。名称为 MCPJungle 中的完整名称。
+采集日期：2026-11-18。列表仅列出采集时全局启用的项目；当时存在但未列出的项目均为禁用状态。名称为 MCPJungle 中的完整名称。
 
 ## tools
 
 - `grafana__alerting_rules_write`
 - `grafana__create_incident`
 - `grafana__create_folder`
-- `tinyfish__search`
-- `tinyfish__fetch_content`
 - `grafana__delete_annotation`
-- `minimax__web_search`
 - `minimax__understand_image`
 - `grafana__get_annotation_tags`
-- `exa__web_search_exa`
-- `exa__web_fetch_exa`
 - `tavily__tavily_search`
 - `tavily__tavily_extract`
 - `grafana__get_dashboard_panel_queries`
-- `firecrawl__firecrawl_scrape`
-- `firecrawl__firecrawl_search`
-- `firecrawl__firecrawl_parse`
 - `parallel__web_search`
 - `parallel__web_fetch`
 - `grafana__get_panel_image`
@@ -53,4 +45,4 @@
 
 ## prompts
 
-- `exa__web_search_help`
+无启用项。
