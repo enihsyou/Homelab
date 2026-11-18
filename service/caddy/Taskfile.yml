@@ -12,17 +12,19 @@ tasks:
       - docker compose up -d --pull never --build
 
   reload:
-    desc: Sync Caddyfile.d to caddy:/etc/caddy/Caddyfile.d + reload caddy
-    summary: |
-      Copy Caddyfile.d directly into the container via the Docker API,
-      then trigger a Caddy reload. The running caddy container mounts
-      /etc/caddy/Caddyfile.d from the caddy_data volume, so changes are
-      picked up by the import glob without a rebuild or downtime.
-      `docker cp` overlays files but does not prune orphans; remove
-      stale .caddyfile entries from the source tree before uploading.
+    desc: Publish the local Caddyfile.d directory and reload, including removals
+    vars:
+      SITES_DIR: /etc/caddy/Caddyfile.d
+      RELEASE: '{{now | date "2006-01-02T15:04:05.000"}}'
     cmds:
-      - docker cp Caddyfile.d {{.CONTAINER}}:/etc/caddy/
-      - docker exec -w /etc/caddy {{.CONTAINER}} caddy reload
+      - docker exec -w {{.SITES_DIR}} {{.CONTAINER}} mkdir {{.RELEASE}}
+      - docker cp Caddyfile.d/. {{.CONTAINER}}:{{.SITES_DIR}}/{{.RELEASE}}
+      - |
+        docker exec -i -w {{.SITES_DIR}} -e CADDY_SITES_DIR={{.RELEASE}} {{.CONTAINER}} sh -es -- <<'EOF'
+          caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+          ln -s "$CADDY_SITES_DIR" "$CADDY_SITES_DIR.link"
+          mv -Tf "$CADDY_SITES_DIR.link" active
+        EOF
 
   logs:
     desc: Follow recent Caddy container logs
