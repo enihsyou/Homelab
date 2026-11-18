@@ -3,7 +3,7 @@ caddy.docker:1443 {
     tls {
         issuer acme {
             dir https://pki.lan.kokomi.site/acme/http/directory
-            trusted_roots /etc/caddy/Caddyfile.d/kokomi-root.crt
+            trusted_roots /data/ca-certificates/kokomi-root.crt
         }
     }
     reverse_proxy fleet.docker:8080
@@ -21,7 +21,7 @@ fleet.home.kokomi.site {
     tls {
         issuer acme {
             dir https://pki.lan.kokomi.site/acme/http/directory
-            trusted_roots /etc/caddy/Caddyfile.d/kokomi-root.crt
+            trusted_roots /data/ca-certificates/kokomi-root.crt
             dns cloudflare {env.CLOUDFLARE_API_TOKEN}
         }
     }

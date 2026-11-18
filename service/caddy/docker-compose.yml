@@ -26,7 +26,6 @@ services:
         target: /data
         volume:
           subpath: data
-      # The volume holds both versioned site configuration and independent CA files.
       - type: volume
         source: caddy_data
         target: /etc/caddy/Caddyfile.d
