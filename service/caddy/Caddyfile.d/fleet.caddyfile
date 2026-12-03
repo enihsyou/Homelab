@@ -11,7 +11,7 @@ caddy.docker:1443 {
 
 
 fleet.home.kokomi.site {
-    @lan remote_ip 192.168.0.0/16 2409:8a1e:6940:8010::/64 fc00::/7 127.0.0.1 ::1
+    @lan remote_ip 192.168.0.0/16 2409:8a1e:6940::/48 fc00::/7 127.0.0.1 ::1
     handle @lan {
         reverse_proxy fleet.docker:8080
     }
