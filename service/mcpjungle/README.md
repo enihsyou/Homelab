@@ -4,10 +4,16 @@
 
 ## Shared：远程 Docker
 
-- Compose 文件为 [docker-compose.yml](docker-compose.yml)，`task start` 执行 `docker compose up -d`。容器 `mcpjungle` 使用 `ghcr.io/mcpjungle/mcpjungle:latest-stdio`，当前服务版本 v0.4.6，enterprise 模式、容器内端口 80，连接外部 `docker` 网络。
+- Compose 文件为 [docker-compose.yml](docker-compose.yml)，`task start` 执行 `docker compose up -d`。容器 `mcpjungle` 使用 `ghcr.io/mcpjungle/mcpjungle:latest-stdio`，当前服务版本 v0.4.7，enterprise 模式、容器内端口 80，连接外部 `docker` 网络。
 - 数据库为 `postgresql.docker:5432/mcpjungle_enterprise`，用户 `mcpjungle`；密码从本目录未纳入 Git 的 `.env` 中的 `POSTGRES_PASSWORD` 读取。启动前需准备网络、PostgreSQL、数据库及对应权限。数据库包含注册、用户、客户端和开关状态，应另行安全备份。
 - Registry：`http://mcpjungle.docker`；MCP 网关：`http://mcpjungle.docker/mcp`。该地址需由客户端所在环境解析并访问；Compose 没有发布宿主机端口。enterprise 客户端通过 `Authorization: Bearer <客户端令牌>` 连接。当前有 `claude-code` 和 `codex` 两个客户端，均允许访问 `*`。
-- 当前注册 `exa`、`firecrawl`、`grafana`、`minimax`、`parallel`、`tavily`、`tinyfish`，配置见 [servers/Shared/](servers/Shared/)。其中 Grafana 和 MiniMax 使用容器中的 `uvx` stdio；其余使用 Streamable HTTP。Tavily 使用 `Authorization: Bearer` 请求头，API Key 由注册 CLI 从环境变量 `TAVILY_API_KEY` 注入（keyless 额度已用尽，改用带密钥请求）。没有工具组。
+- 注册配置见 [servers/Shared/](servers/Shared/)。Grafana 和 MiniMax 使用容器中的 `uvx` stdio，其余使用 Streamable HTTP。没有工具组。
+
+### Shared 搜索入口
+
+`exa`、`firecrawl`、`parallel`、`tavily` 使用匿名额度。Tavily 通过 `X-Tavily-Access-Mode: keyless` 请求头启用匿名模式。`tinyfish` 需要认证，其搜索和网页提取走 TinyFish 免费层。
+
+使用账户额度的配对入口加 `_paid` 后缀。Exa、Firecrawl、Parallel、Tavily 和 TinyFish 只启用通用网页搜索和网页读取工具。MiniMax 启用了网页搜索和图像理解。爬取、定时监控、深度研究和网页自动化工具保持禁用。MCPJungle 不会根据后缀自动决定调用顺序。各入口的启用工具见 [Shared 快照](shared-state.md)。
 
 ### Shared 恢复
 
@@ -20,7 +26,11 @@ $registry = 'http://mcpjungle.docker'
 mcpjungle login --registry $registry
 $env:MINIMAX_API_KEY = '<从安全存储获取>'
 $env:GRAFANA_SERVICE_ACCOUNT_TOKEN = '<从安全存储获取>'
+$env:PARALLEL_API_KEY = '<从安全存储获取>'
 $env:TAVILY_API_KEY = '<从安全存储获取>'
+$env:EXA_API_KEY = '<从安全存储获取>'
+$env:FIRECRAWL_API_KEY = '<从安全存储获取>'
+$env:TINYFISH_API_KEY = '<从安全存储获取>'
 Get-ChildItem ./servers/Shared/*.json | ForEach-Object {
     mcpjungle register --registry $registry --conf $_.FullName
 }
@@ -52,6 +62,7 @@ Disable-ScheduledTask -TaskName 'MCPJungle Local'
 ```
 
 如果服务启动失败或工具不可用，可停止服务并通过 `Start-ScheduledTask -TaskName 'MCPJungle Local'` 恢复原启动方式。服务与计划任务使用同一个数据库和端口，不要同时启动。
+
 ### Local 恢复
 
 优先安全备份并恢复 SQLite 数据库（包括一致性备份所需的 WAL 状态）；它保存注册和开关。恢复到新位置时同步调整启动参数。需要手动启动时：

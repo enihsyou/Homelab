@@ -1,0 +1,9 @@
+{
+  "name": "firecrawl_paid",
+  "transport": "streamable_http",
+  "description": "[paid] Firecrawl account credits. Use search or scrape only when free search and scrape are unavailable or rate limited.",
+  "url": "https://mcp.firecrawl.dev/v2/mcp",
+  "headers": {
+    "Authorization": "Bearer ${FIRECRAWL_API_KEY}"
+  }
+}

@@ -1,8 +1,9 @@
 {
   "name": "tavily",
   "transport": "streamable_http",
-  "url": "https://mcp.tavily.com/mcp",
+  "description": "Tavily anonymous search and extract. Use the free entry before account credits.",
+  "url": "https://mcp.tavily.com/mcp/",
   "headers": {
-    "Authorization": "Bearer ${TAVILY_API_KEY}"
+    "X-Tavily-Access-Mode": "keyless"
   }
 }
