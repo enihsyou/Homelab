@@ -32,11 +32,9 @@ Get-ChildItem ./servers/Shared/*.json | ForEach-Object {
 
 - 运行 `C:/Users/enihsyou/.local/bin/mcpjungle.exe`，当前版本 v0.4.6，绑定 `127.0.0.1:38479`；SQLite 数据库位于 `C:/Users/enihsyou/AppData/Local/MCPJungle/mcpjungle.db`。当前进程由计划任务 `MCPJungle Local` 通过同目录的 `start.vbs` 启动。
 - Registry：`http://127.0.0.1:38479`；MCP 网关：`http://127.0.0.1:38479/mcp`。仅本机可访问，当前为 development 模式。
-- 注册 `xerj` 和 `ida`，均为 stdio；没有工具组或提示词。`xerj` 连接本机 `http://127.0.0.1:9200`，`ida` 依赖本机项目和 IDA 环境。
+- 注册 `ida`，为 stdio；没有工具组或提示词。`ida` 依赖本机项目和 IDA 环境。
 
 ### Local：安装 Windows 服务
-
-XERJ 使用 `%LOCALAPPDATA%/xerj/config.toml` 中配置的统一数据目录；该文件需要事先存在。NSSM 已安装时，以管理员身份运行 `./install-xerj-service.ps1`，在打开的配置窗口 **Log on** 页选择当前用户账户并输入密码，再保存。脚本使用 `--insecure`，本机其他进程也能访问索引。停止已运行的 XERJ 进程后，运行 `Start-Service -Name XERJ`，避免两个进程同时使用同一端口和数据目录。
 
 NSSM 已安装时，以管理员身份运行 `./install-mcp-service.ps1`。脚本创建延迟自动启动的 `MCP Jungle` 服务并打开 NSSM 配置窗口。在 **Log on** 页选择当前用户账户并输入密码，保存配置；如系统要求，为该账户授予“作为服务登录”权限。使用当前账户是为了让 stdio 子服务继续访问用户目录和配置。不要使用默认的 LocalSystem 账户启动；服务配置完成之前不要重启电脑。
 
