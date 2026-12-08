@@ -6,6 +6,7 @@ tasks:
     cmds:
       - docker pull docker.sparkcr.cn/grafana/pyroscope
       - docker tag docker.sparkcr.cn/grafana/pyroscope grafana/pyroscope
+      - docker image rm docker.sparkcr.cn/grafana/pyroscope
       - docker compose up -d --pull never
 
   open:

@@ -6,6 +6,7 @@ tasks:
     cmds:
       - docker pull docker.sparkcr.cn/openlistteam/openlist
       - docker tag docker.sparkcr.cn/openlistteam/openlist openlistteam/openlist
+      - docker image rm docker.sparkcr.cn/openlistteam/openlist
       - docker compose up -d --pull never
 
   open:

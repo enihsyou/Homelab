@@ -6,4 +6,5 @@ tasks:
     cmds:
       - docker pull docker.sparkcr.cn/library/nginx:alpine
       - docker tag docker.sparkcr.cn/library/nginx:alpine nginx:alpine
+      - docker image rm docker.sparkcr.cn/library/nginx:alpine
       - docker compose up -d --pull never --build

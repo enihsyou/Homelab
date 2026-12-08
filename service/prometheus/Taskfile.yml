@@ -12,6 +12,7 @@ tasks:
     cmds:
       - docker pull docker.sparkcr.cn/prom/prometheus
       - docker tag docker.sparkcr.cn/prom/prometheus prom/prometheus
+      - docker image rm docker.sparkcr.cn/prom/prometheus
       - docker compose up -d --pull never
 
   open:

@@ -6,6 +6,7 @@ tasks:
     cmds:
       - docker pull docker.sparkcr.cn/portainer/portainer-ce:lts
       - docker tag docker.sparkcr.cn/portainer/portainer-ce:lts portainer/portainer-ce:lts
+      - docker image rm docker.sparkcr.cn/portainer/portainer-ce:lts
       - docker compose up -d --pull never
 
   open:

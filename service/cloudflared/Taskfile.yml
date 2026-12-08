@@ -6,4 +6,5 @@ tasks:
     cmds:
       - docker pull docker.sparkcr.cn/cloudflare/cloudflared
       - docker tag docker.sparkcr.cn/cloudflare/cloudflared cloudflare/cloudflared
+      - docker image rm docker.sparkcr.cn/cloudflare/cloudflared
       - docker compose up -d --pull never

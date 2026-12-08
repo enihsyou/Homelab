@@ -6,6 +6,7 @@ tasks:
     cmds:
       - docker pull ghcr.sparkcr.cn/google/cadvisor
       - docker tag ghcr.sparkcr.cn/google/cadvisor ghcr.nju.edu.cn/google/cadvisor
+      - docker image rm ghcr.sparkcr.cn/google/cadvisor
       - docker compose up -d --pull never
 
   open:

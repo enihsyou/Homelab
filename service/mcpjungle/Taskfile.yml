@@ -6,6 +6,7 @@ tasks:
     cmds:
       - docker pull ghcr.sparkcr.cn/mcpjungle/mcpjungle:latest-stdio
       - docker tag ghcr.sparkcr.cn/mcpjungle/mcpjungle:latest-stdio ghcr.io/mcpjungle/mcpjungle:latest-stdio
+      - docker image rm ghcr.sparkcr.cn/mcpjungle/mcpjungle:latest-stdio
       - docker compose up -d --pull never
 
   start:

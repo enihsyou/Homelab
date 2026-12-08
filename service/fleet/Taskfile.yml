@@ -6,10 +6,13 @@ tasks:
     cmds:
       - docker pull docker.sparkcr.cn/library/mysql:8.4
       - docker tag docker.sparkcr.cn/library/mysql:8.4 mysql:8.4
+      - docker image rm docker.sparkcr.cn/library/mysql:8.4
       - docker pull docker.sparkcr.cn/library/redis:7
       - docker tag docker.sparkcr.cn/library/redis:7 redis:7
+      - docker image rm docker.sparkcr.cn/library/redis:7
       - docker pull docker.sparkcr.cn/fleetdm/fleet
       - docker tag docker.sparkcr.cn/fleetdm/fleet fleetdm/fleet
+      - docker image rm docker.sparkcr.cn/fleetdm/fleet
       - docker compose up -d --pull never
 
   open:

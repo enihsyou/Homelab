@@ -6,4 +6,5 @@ tasks:
     cmds:
       - docker pull docker.sparkcr.cn/coredns/coredns
       - docker tag docker.sparkcr.cn/coredns/coredns coredns/coredns
+      - docker image rm docker.sparkcr.cn/coredns/coredns
       - docker compose up -d --pull never --build

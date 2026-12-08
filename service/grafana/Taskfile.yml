@@ -9,6 +9,7 @@ tasks:
     cmds:
       - docker pull docker.sparkcr.cn/grafana/grafana
       - docker tag docker.sparkcr.cn/grafana/grafana grafana/grafana
+      - docker image rm docker.sparkcr.cn/grafana/grafana
       - docker compose up -d --pull never
 
   init:

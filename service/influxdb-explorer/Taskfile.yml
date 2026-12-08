@@ -6,6 +6,7 @@ tasks:
     cmds:
       - docker pull docker.sparkcr.cn/influxdata/influxdb3-ui
       - docker tag docker.sparkcr.cn/influxdata/influxdb3-ui influxdata/influxdb3-ui
+      - docker image rm docker.sparkcr.cn/influxdata/influxdb3-ui
       - docker compose up -d --pull never
 
   open:
