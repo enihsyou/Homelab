@@ -8,8 +8,11 @@ services:
     networks:
       - docker
     environment:
-      # 尝试降低 CPU 占用
-      GOGC: 300
+      # 空闲时大部分 CPU 花在 GC 上，关掉按比例触发的 GC，只在接近内存上限时回收
+      GOGC: "off"
+      GOMEMLIMIT: 1GiB
+      # 空闲时 Go 调度器与 GC 会按核数铺开线程，限制到 4 个 P 可明显减少空转
+      GOMAXPROCS: "4"
       GF_SERVER_ROOT_URL: https://grafana.home.kokomi.site
     volumes:
       - grafana_data:/var/lib/grafana
