@@ -12,6 +12,8 @@ services:
       - cli-proxy-api-config:/config
       - cli-proxy-api-auth:/root/.cli-proxy-api
       - cli-proxy-api-plugins:/CLIProxyAPI/plugins
+    tmpfs:
+      - /root/.cli-proxy-api/logs:size=384m,mode=0755
 
   cpa-usage-keeper:
     container_name: cpa-usage-keeper

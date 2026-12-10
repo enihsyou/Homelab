@@ -2,7 +2,6 @@ global:
   scrape_interval: 20s
   evaluation_interval: 40s
   scrape_timeout: 5s
-  query_log_file: /run/log/query.log
   scrape_failure_log_file: /run/log/fail.log
 
 runtime:

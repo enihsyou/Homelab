@@ -4,16 +4,12 @@ services:
     container_name: grafana
     restart: unless-stopped
     labels:
-      pyroscope.pprof_port: "6060"
       service_repository: https://github.com/grafana/grafana
     networks:
       - docker
     environment:
       # 尝试降低 CPU 占用
       GOGC: 300
-      GF_DIAGNOSTICS_PROFILING_ENABLED: true
-      GF_DIAGNOSTICS_PROFILING_ADDR: 0.0.0.0
-      GF_DIAGNOSTICS_PROFILING_BLOCK_RATE: 0
       GF_SERVER_ROOT_URL: https://grafana.home.kokomi.site
     volumes:
       - grafana_data:/var/lib/grafana

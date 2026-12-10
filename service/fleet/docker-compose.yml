@@ -18,7 +18,7 @@ services:
       start_interval: 5s
       timeout: 5s
       retries: 18
-    restart: unless-stopped
+    restart: "no"
 
   redis:
     image: redis:7
@@ -35,7 +35,7 @@ services:
       start_interval: 5s
       timeout: 5s
       retries: 12
-    restart: unless-stopped
+    restart: "no"
 
   fleet:
     image: fleetdm/fleet
@@ -63,7 +63,7 @@ services:
       - docker
     volumes:
       - /etc/localtime:/etc/localtime:ro
-    restart: unless-stopped
+    restart: "no"
 
 networks:
   docker:
