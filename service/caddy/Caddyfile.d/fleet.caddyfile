@@ -1,15 +1,3 @@
-caddy.docker:1443 {
-    bind 192.168.9.228
-    tls {
-        issuer acme {
-            dir https://pki.lan.kokomi.site/acme/http/directory
-            trusted_roots /data/ca-certificates/kokomi-root.crt
-        }
-    }
-    reverse_proxy fleet.docker:8080
-}
-
-
 fleet.home.kokomi.site {
     @lan remote_ip 192.168.0.0/16 2409:8a1e:6940::/48 fc00::/7 127.0.0.1 ::1
     handle @lan {
