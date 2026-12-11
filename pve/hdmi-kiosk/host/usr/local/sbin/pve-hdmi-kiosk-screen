@@ -1,0 +1,42 @@
+#!/usr/bin/python3
+import os
+import subprocess
+
+
+KIOSK = "pve-hdmi-kiosk.service"
+CONTAINER = "pve-container@108.service"
+TV_LISTENER = "/data/local/tmp/pve-hdmi-screen-listener.zip"
+
+
+def watch_screen():
+    address = os.environ["TV_ADB_ADDRESS"]
+    adb = ["/usr/bin/adb", "-s", address]
+    subprocess.run([adb[0], "start-server"], check=True, timeout=10)
+    subprocess.run([adb[0], "connect", address], check=True, timeout=10)
+    subprocess.run(
+        [*adb, "push", "/usr/local/share/pve-hdmi-kiosk/screen-listener.zip", TV_LISTENER],
+        check=True, timeout=15,
+    )
+    events = subprocess.Popen(
+        [*adb, "shell", "-T",
+         f"CLASSPATH={TV_LISTENER} app_process /system/bin ScreenListener"],
+        stdout=subprocess.PIPE, text=True,
+    )
+    for line in events.stdout:
+        state = line.strip()
+        if state not in ("ON", "OFF"):
+            continue
+        if subprocess.run(["systemctl", "is-active", "--quiet", CONTAINER]).returncode != 0:
+            print(f"TV screen {state.lower()}; CT 108 is stopped, ignoring event.", flush=True)
+            continue
+        if state == "OFF":
+            print("TV screen off; stopping the dashboard.", flush=True)
+            subprocess.run(["systemctl", "stop", KIOSK], check=True)
+        else:
+            print("TV screen on; switching to tty3.", flush=True)
+            subprocess.run(["/usr/bin/chvt", "3"], check=True)
+            subprocess.run(["systemctl", "start", KIOSK], check=True)
+    print(f"TV display listener disconnected ({events.wait()}).", flush=True)
+
+
+watch_screen()

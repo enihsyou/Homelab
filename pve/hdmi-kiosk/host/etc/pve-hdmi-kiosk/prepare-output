@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+export WAYLAND_DISPLAY=/var/lib/pve-dashboard-display/wayland-0
+timeout 8 sh -c 'until [ -S "$WAYLAND_DISPLAY" ]; do sleep 0.1; done'
+# At 2x, the 2160 physical rows are 1080 logical rows.
+exec wlr-randr --output HDMI-A-1 --mode 3840x2160@30Hz --scale 2

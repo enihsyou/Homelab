@@ -1,0 +1,16 @@
+name: ashboard
+
+services:
+  ashboard:
+    image: ashboard
+    pull_policy: never
+    container_name: ashboard
+    restart: unless-stopped
+    labels:
+      service_repository: https://github.com/enihsyou/ashboard
+    networks:
+      - docker
+
+networks:
+  docker:
+    external: true

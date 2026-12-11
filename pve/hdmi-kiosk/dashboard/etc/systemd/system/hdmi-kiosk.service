@@ -1,0 +1,22 @@
+[Unit]
+Description=Chromium dashboard for PVE HDMI tty3
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=30
+StartLimitBurst=4
+
+[Service]
+ExecCondition=/usr/bin/test -S /mnt/pve-hdmi-kiosk/wayland-0
+User=hdmi-kiosk
+Group=hdmi-kiosk
+SupplementaryGroups=audio
+StateDirectory=hdmi-kiosk
+StateDirectoryMode=0700
+RuntimeDirectory=hdmi-kiosk
+RuntimeDirectoryMode=0700
+Environment=XDG_RUNTIME_DIR=/run/hdmi-kiosk
+Environment=WAYLAND_DISPLAY=/mnt/pve-hdmi-kiosk/wayland-0
+EnvironmentFile=/etc/default/hdmi-kiosk
+ExecStart=/usr/bin/chromium --ozone-platform=wayland --disable-gpu --alsa-output-device=default --no-first-run --no-default-browser-check --user-data-dir=/var/lib/hdmi-kiosk/chromium --app=${KIOSK_URL}
+Restart=on-failure
+RestartSec=2

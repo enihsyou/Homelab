@@ -1,0 +1,31 @@
+[Unit]
+Description=Dashboard on HDMI tty3 (CT 108)
+BindsTo=pve-container@108.service
+After=pve-container@108.service systemd-user-sessions.service getty@tty3.service
+Conflicts=getty@tty3.service
+
+[Service]
+Type=exec
+User=pve-hdmi-kiosk
+Group=pve-hdmi-kiosk
+PAMName=login
+Environment=LIBSEAT_BACKEND=logind
+Environment=XDG_SESSION_TYPE=wayland
+Environment=XDG_RUNTIME_DIR=/run/pve-hdmi-kiosk
+RuntimeDirectory=pve-hdmi-kiosk
+RuntimeDirectoryMode=0700
+UMask=0077
+TTYPath=/dev/tty3
+StandardInput=tty-force
+StandardOutput=journal
+TTYReset=yes
+ExecStartPre=+/usr/bin/chvt 3
+# Set the socket directory after PAM initializes the logind session.
+ExecStart=/usr/bin/env XDG_RUNTIME_DIR=/var/lib/pve-dashboard-display /usr/bin/labwc --config-dir /etc/pve-hdmi-kiosk/labwc
+ExecStartPost=/etc/pve-hdmi-kiosk/prepare-output
+ExecStartPost=+/usr/local/sbin/pve-hdmi-kiosk-connect start
+ExecStopPost=+/usr/local/sbin/pve-hdmi-kiosk-connect stop
+TimeoutStartSec=45
+
+[Install]
+WantedBy=pve-container@108.service

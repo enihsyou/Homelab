@@ -1,0 +1,3 @@
+ashboard.home.kokomi.site {
+	reverse_proxy ashboard.docker:8000
+}

@@ -1,0 +1,13 @@
+[Unit]
+Description=Start and stop the HDMI dashboard on Xiaomi TV screen changes
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/default/pve-hdmi-kiosk-screen
+ExecStart=/usr/local/sbin/pve-hdmi-kiosk-screen
+Restart=always
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,2 @@
+host/etc/pve-hdmi-kiosk/prepare-output text eol=lf
+host/usr/local/sbin/pve-hdmi-kiosk-connect text eol=lf

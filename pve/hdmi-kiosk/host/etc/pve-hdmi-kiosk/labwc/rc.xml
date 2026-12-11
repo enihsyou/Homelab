@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<labwc_config>
+  <!-- At scale 2, 1080 - 619 = 461 logical rows (922 physical rows). -->
+  <margin output="HDMI-A-1" bottom="619" />
+  <windowRules>
+    <windowRule identifier="chrome-*" serverDecoration="no">
+      <action name="Maximize" />
+    </windowRule>
+  </windowRules>
+</labwc_config>
