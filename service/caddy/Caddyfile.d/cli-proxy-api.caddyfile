@@ -5,3 +5,7 @@ cli-proxy-api.home.kokomi.site {
 cpa-usage-keeper.home.kokomi.site {
 	reverse_proxy cpa-usage-keeper.docker:8080
 }
+
+oh-my-cpa.home.kokomi.site {
+	reverse_proxy oh-my-cpa.docker:8080
+}
