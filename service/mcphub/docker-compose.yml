@@ -1,0 +1,51 @@
+services:
+  mcphub:
+    container_name: mcphub
+    image: samanhappy/mcphub:latest
+    restart: unless-stopped
+    labels:
+      service_repository: https://github.com/samanhappy/mcphub
+    environment:
+      PORT: "3000"
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set it in .env}
+      MCPHUB_DATA_DIR: /data
+      MCPHUB_SETTING_PATH: /data/mcp_settings.json
+      USE_DB: "false" # Keep server and key configuration in the existing JSON file.
+      DB_URL: postgresql://mcphub:${PG_PASSWORD:?set it in .env}@vectors:5432/mcphub
+    depends_on:
+      vectors:
+        condition: service_healthy
+    networks:
+      docker:
+        gw_priority: 1
+      default:
+    volumes:
+      - mcphub_data:/data
+
+  vectors:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    labels:
+      service_repository: https://github.com/pgvector/pgvector
+    environment:
+      POSTGRES_USER: mcphub
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?set it in .env}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mcphub"]
+      interval: 24h
+      start_period: 10m
+      start_interval: 5s
+      timeout: 5s
+      retries: 18
+    volumes:
+      - mcphub_vectors:/var/lib/postgresql/data
+
+networks:
+  docker:
+    external: true
+
+volumes:
+  mcphub_vectors:
+    external: true
+  mcphub_data:
+    external: true

@@ -1,0 +1,3 @@
+mcphub.home.kokomi.site {
+	reverse_proxy mcphub.docker:3000
+}

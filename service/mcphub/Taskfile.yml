@@ -1,0 +1,48 @@
+version: "3"
+
+vars:
+  HUB_IMAGES: samanhappy/mcphub:latest pgvector/pgvector:pg17
+
+includes:
+  root:
+    taskfile: ../Taskfile.yml
+    internal: true
+
+tasks:
+  pull:
+    desc: Pull MCPHub and pgvector images and update the service
+    cmds:
+      - task: root:pull-image
+        vars:
+          IMAGES: "{{.HUB_IMAGES}}"
+      - task: up
+
+  init:
+    desc: Initialize MCPHub deployment credentials and volumes
+    preconditions:
+      - sh: test "$(docker context show)" = kokomi
+        msg: Expected Docker context kokomi
+      - sh: test ! -e .env
+        msg: Already initialized. Use task up.
+      - sh: '! docker volume inspect mcphub_data >/dev/null 2>&1'
+        msg: Existing MCPHub data volume, refusing to overwrite
+    cmds:
+      - task: root:pull-image
+        vars:
+          IMAGES: "{{.HUB_IMAGES}}"
+      - |
+        admin=$(openssl rand -hex 24)
+        pg=$(openssl rand -hex 24)
+        # Windows OpenSSL emits CRLF. Command substitution removes only LF.
+        : > .env
+        {{if ne OS "windows"}}chmod 600 .env{{end}}
+        printf 'ADMIN_PASSWORD=%s\nPG_PASSWORD=%s\n' \
+          "${admin%$'\r'}" "${pg%$'\r'}" > .env
+      - docker volume create mcphub_data
+      - docker volume create mcphub_vectors
+      - task: up
+
+  up:
+    desc: Start MCPHub and its vector database
+    cmds:
+      - docker compose up -d --pull never
