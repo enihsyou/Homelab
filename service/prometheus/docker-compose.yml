@@ -6,8 +6,9 @@ services:
     labels:
       service_repository: https://github.com/prometheus/prometheus
     networks:
-      - docker
-      - metrics
+      docker:
+        gw_priority: 1
+      metrics:
     volumes:
       - type: volume
         source: prometheus_data

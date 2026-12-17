@@ -59,8 +59,9 @@ services:
       FLEET_SERVER_PRIVATE_KEY: ${FLEET_SERVER_PRIVATE_KEY:?required}
       FLEET_VULNERABILITIES_DISABLE_SCHEDULE: "true"
     networks:
-      - default
-      - docker
+      docker:
+        gw_priority: 1
+      default:
     volumes:
       - /etc/localtime:/etc/localtime:ro
     restart: "no"
