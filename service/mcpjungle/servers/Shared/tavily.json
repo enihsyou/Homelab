@@ -1,9 +1,0 @@
-{
-  "name": "tavily",
-  "transport": "streamable_http",
-  "description": "Tavily anonymous search and extract. Use the free entry before account credits.",
-  "url": "https://mcp.tavily.com/mcp/",
-  "headers": {
-    "X-Tavily-Access-Mode": "keyless"
-  }
-}

@@ -15,7 +15,3 @@ AI 在本仓库管理 MCPHub 时，可用 `admin` 和本地 `.env` 的 `ADMIN_PA
 技能由客户端通过 Skillshare 分发。`shared` 使用默认的 `native` 模式，无额外的技能发现指令。
 
 外部卷 `mcphub_data` 保存线上配置 `/data/mcp_settings.json`。备份该卷和本地 `.env`，两者均含敏感凭据。
-
-## Windows 本地网关
-
-本机单独运行 npm 包 `@samanhappy/mcphub`，登录时从 `%LOCALAPPDATA%/MCPHub` 启动。设置 `MCPHUB_HOST=127.0.0.1`、`PORT=38479` 和独立管理员密码。以 stdio 接入本机 IDA，名称分隔符设为 `__`。Claude Code、Codex、OpenCode 使用各自的 Bearer Token 连接 `http://127.0.0.1:38479/mcp`，客户端名称为 `local`。本机不需要向量数据库。

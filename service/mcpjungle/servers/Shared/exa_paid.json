@@ -1,9 +1,0 @@
-{
-  "name": "exa_paid",
-  "transport": "streamable_http",
-  "description": "[paid] Exa account credits. Use search or fetch only when free search and fetch are unavailable or rate limited.",
-  "url": "https://mcp.exa.ai/mcp?tools=web_search_exa,web_fetch_exa",
-  "headers": {
-    "Authorization": "Bearer ${EXA_API_KEY}"
-  }
-}

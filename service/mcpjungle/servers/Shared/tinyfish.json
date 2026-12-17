@@ -1,9 +1,0 @@
-{
-  "name": "tinyfish",
-  "transport": "streamable_http",
-  "description": "TinyFish authenticated search and page fetch use the free tier.",
-  "url": "https://agent.tinyfish.ai/mcp",
-  "headers": {
-    "X-API-Key": "${TINYFISH_API_KEY}"
-  }
-}

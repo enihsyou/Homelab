@@ -1,6 +1,0 @@
-{
-  "name": "parallel",
-  "transport": "streamable_http",
-  "description": "Parallel anonymous search and fetch. Use the free entry before account credits.",
-  "url": "https://mcp.parallel.ai/mcp"
-}
