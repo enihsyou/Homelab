@@ -1,10 +1,15 @@
 version: "3"
 
+includes:
+  root:
+    taskfile: ../Taskfile.yml
+    internal: true
+
 tasks:
   pull:
     desc: Pull images and update containers
     cmds:
-      - docker pull docker.sparkcr.cn/library/nginx:alpine
-      - docker tag docker.sparkcr.cn/library/nginx:alpine nginx:alpine
-      - docker image rm docker.sparkcr.cn/library/nginx:alpine
+      - task: root:pull-image
+        vars:
+          IMAGES: nginx:alpine
       - docker compose up -d --pull never --build

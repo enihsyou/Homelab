@@ -1,12 +1,17 @@
 version: "3"
 
+includes:
+  root:
+    taskfile: ../Taskfile.yml
+    internal: true
+
 tasks:
   pull:
     desc: Pull images and update containers
     cmds:
-      - docker pull ghcr.sparkcr.cn/google/cadvisor
-      - docker tag ghcr.sparkcr.cn/google/cadvisor ghcr.nju.edu.cn/google/cadvisor
-      - docker image rm ghcr.sparkcr.cn/google/cadvisor
+      - task: root:pull-image
+        vars:
+          IMAGES: ghcr.nju.edu.cn/google/cadvisor
       - docker compose up -d --pull never
 
   open:

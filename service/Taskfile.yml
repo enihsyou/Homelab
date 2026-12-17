@@ -1,6 +1,23 @@
 version: "3"
 
 tasks:
+  pull-image:
+    internal: true
+    requires:
+      vars: [IMAGES]
+    cmds:
+      - |
+        for image in {{.IMAGES}}; do
+          case "$image" in
+            ghcr.io/*|ghcr.nju.edu.cn/*) mirror="ghcr.sparkcr.cn/${image#*/}" ;;
+            */*) mirror="docker.sparkcr.cn/$image" ;;
+            *) mirror="docker.sparkcr.cn/library/$image" ;;
+          esac
+          docker pull "$mirror"
+          docker tag "$mirror" "$image"
+          docker image rm "$mirror"
+        done
+
   network:metrics:create:
     desc: Create the shared metrics network
     status:

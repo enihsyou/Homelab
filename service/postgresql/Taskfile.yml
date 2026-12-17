@@ -13,9 +13,9 @@ tasks:
   pull:
     desc: Pull images and update containers
     cmds:
-      - docker pull docker.sparkcr.cn/library/postgres:18
-      - docker tag docker.sparkcr.cn/library/postgres:18 postgres:18
-      - docker image rm docker.sparkcr.cn/library/postgres:18
+      - task: root:pull-image
+        vars:
+          IMAGES: postgres:18
       - docker compose up -d --pull never
 
   init-volume:

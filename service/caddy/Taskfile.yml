@@ -3,13 +3,18 @@ version: "3"
 vars:
   CONTAINER: caddy
 
+includes:
+  root:
+    taskfile: ../Taskfile.yml
+    internal: true
+
 tasks:
   pull:
     desc: Pull images and update containers
     cmds:
-      - docker pull docker.sparkcr.cn/library/caddy:2
-      - docker tag docker.sparkcr.cn/library/caddy:2 caddy:2
-      - docker image rm docker.sparkcr.cn/library/caddy:2
+      - task: root:pull-image
+        vars:
+          IMAGES: caddy:2
       - docker compose up -d --pull never --build
 
   reload:

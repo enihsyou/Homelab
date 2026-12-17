@@ -6,13 +6,18 @@ vars:
   # right container without parsing compose.
   CONTAINER: prometheus
 
+includes:
+  root:
+    taskfile: ../Taskfile.yml
+    internal: true
+
 tasks:
   pull:
     desc: Pull images and update containers
     cmds:
-      - docker pull docker.sparkcr.cn/prom/prometheus
-      - docker tag docker.sparkcr.cn/prom/prometheus prom/prometheus
-      - docker image rm docker.sparkcr.cn/prom/prometheus
+      - task: root:pull-image
+        vars:
+          IMAGES: prom/prometheus
       - docker compose up -d --pull never
 
   open:

@@ -1,12 +1,17 @@
 version: "3"
 
+includes:
+  root:
+    taskfile: ../../Taskfile.yml
+    internal: true
+
 tasks:
   pull:
     desc: Pull images and update containers
     cmds:
-      - docker pull docker.sparkcr.cn/grafana/pyroscope
-      - docker tag docker.sparkcr.cn/grafana/pyroscope grafana/pyroscope
-      - docker image rm docker.sparkcr.cn/grafana/pyroscope
+      - task: root:pull-image
+        vars:
+          IMAGES: grafana/pyroscope
       - docker compose up -d --pull never
 
   open:
