@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+
+RCLONE_CONFIG="${RCLONE_CONFIG:-/root/.config/rclone/rclone.conf}"
+RCLONE_REMOTE="${RCLONE_REMOTE:-OneDrive:Backup/Proxmox}"
+DUMP_DIR="${DUMP_DIR:-/mnt/pve/synology/dump}"
+
+/usr/bin/rclone copy "$DUMP_DIR" "$RCLONE_REMOTE" \
+    --config "$RCLONE_CONFIG" \
+    --include /vzdump-*.vma.zst \
+    --include /vzdump-*.tar.zst \
+    --include /vzdump-*.vma.zst.notes \
+    --include /vzdump-*.tar.zst.notes \
+    --include /vzdump-*.log \
+    --transfers 2 --checkers 4 \
+    --retries 5 --retries-sleep 1m --low-level-retries 10 \
+    --stats 1m --stats-one-line --log-level INFO
+
+/usr/local/sbin/proxmox-onedrive-prune \
+    --remote "$RCLONE_REMOTE" \
+    --rclone-config "$RCLONE_CONFIG"

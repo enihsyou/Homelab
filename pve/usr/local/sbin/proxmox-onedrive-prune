@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Prune old Proxmox vzdump backups on OneDrive via rclone.
+
+Groups files by backup prefix `vzdump-(qemu|lxc)-<vmid>-<timestamp>` and keeps
+the latest N complete backups per `(type, vmid)`. Non-vzdump files are ignored.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+from dataclasses import dataclass, field
+import json
+import os
+import re
+import subprocess
+import sys
+
+BACKUP_RE = re.compile(
+    r"^(vzdump-(qemu|lxc)-(\d+)-(\d{4}_\d{2}_\d{2}-\d{2}_\d{2}_\d{2}))"
+    r"\.(vma\.zst|tar\.zst|vma\.zst\.notes|tar\.zst\.notes|log)$"
+)
+ARCHIVE_EXTS = {"vma.zst", "tar.zst"}
+
+
+@dataclass
+class BackupSet:
+    prefix: str
+    guest_type: str
+    vmid: str
+    timestamp: str
+    files: list[tuple[str, int]] = field(default_factory=list)
+    has_archive: bool = False
+
+    @property
+    def total_size(self) -> int:
+        return sum(size for _, size in self.files)
+
+
+def format_size(num_bytes: int) -> str:
+    value = float(num_bytes)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if value < 1024 or unit == "TiB":
+            return f"{value:.2f} {unit}" if unit != "B" else f"{int(value)} B"
+        value /= 1024
+    return f"{num_bytes} B"
+
+
+def list_remote_files(rclone_bin: str, rclone_config: str, remote: str) -> list[dict]:
+    cmd = [
+        rclone_bin,
+        "lsjson",
+        "--files-only",
+        "--config",
+        rclone_config,
+        remote,
+    ]
+    result = subprocess.run(cmd, check=True, capture_output=True, text=True)
+    return json.loads(result.stdout)
+
+
+def delete_remote_files(
+    rclone_bin: str, rclone_config: str, remote: str, filenames: list[str]
+) -> None:
+    if not filenames:
+        return
+    cmd = [
+        rclone_bin,
+        "delete",
+        remote,
+        "--config",
+        rclone_config,
+        "--files-from",
+        "-",
+        "--no-traverse",
+        "--checkers",
+        "4",
+        "--retries",
+        "5",
+        "--retries-sleep",
+        "15s",
+        "--low-level-retries",
+        "10",
+        "--log-level",
+        "INFO",
+    ]
+    payload = "\n".join(filenames) + "\n"
+    subprocess.run(cmd, input=payload, check=True, text=True)
+
+
+def parse_args() -> argparse.Namespace:
+    default_keep = int(os.environ.get("KEEP_LAST", "6"))
+    parser = argparse.ArgumentParser(
+        description="Prune old Proxmox vzdump backups on OneDrive."
+    )
+    parser.add_argument(
+        "--remote",
+        default=os.environ.get("RCLONE_REMOTE", "OneDrive:Backup/Proxmox"),
+        help="rclone remote path (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--rclone-config",
+        default=os.environ.get("RCLONE_CONFIG", "/root/.config/rclone/rclone.conf"),
+        help="rclone config file path (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--rclone-bin",
+        default=os.environ.get("RCLONE_BIN", "/usr/bin/rclone"),
+        help="rclone binary path (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--keep-last",
+        type=int,
+        default=default_keep,
+        help="Number of latest complete backups to keep per guest (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show what would be deleted without deleting anything",
+    )
+    args = parser.parse_args()
+    if args.keep_last < 1:
+        parser.error("--keep-last must be at least 1")
+    return args
+
+
+def main() -> int:
+    args = parse_args()
+    entries = list_remote_files(args.rclone_bin, args.rclone_config, args.remote)
+
+    backups: dict[str, BackupSet] = {}
+    ignored_files: list[str] = []
+
+    for entry in entries:
+        if entry.get("IsDir"):
+            continue
+        name = entry["Name"]
+        size = int(entry.get("Size") or 0)
+        match = BACKUP_RE.match(name)
+        if not match:
+            ignored_files.append(name)
+            continue
+
+        prefix, guest_type, vmid, timestamp, ext = match.groups()
+        backup = backups.get(prefix)
+        if backup is None:
+            backup = BackupSet(
+                prefix=prefix,
+                guest_type=guest_type,
+                vmid=vmid,
+                timestamp=timestamp,
+            )
+            backups[prefix] = backup
+        backup.files.append((name, size))
+        if ext in ARCHIVE_EXTS:
+            backup.has_archive = True
+
+    by_guest: dict[tuple[str, str], list[BackupSet]] = defaultdict(list)
+    incomplete: list[BackupSet] = []
+    for backup in backups.values():
+        if backup.has_archive:
+            by_guest[(backup.guest_type, backup.vmid)].append(backup)
+        else:
+            incomplete.append(backup)
+
+    mode = "DRY-RUN" if args.dry_run else "PRUNE"
+    print(
+        f"[{mode}] remote={args.remote} keep-last={args.keep_last} "
+        f"scanned={len(entries)} ignored={len(ignored_files)}"
+    )
+    if ignored_files:
+        print(f"Ignored non-vzdump files: {', '.join(sorted(ignored_files))}")
+    if incomplete:
+        names = ", ".join(sorted(b.prefix for b in incomplete))
+        print(f"Warning: skipping incomplete backup sets without archive: {names}")
+
+    files_to_delete: list[str] = []
+    total_prune_sets = 0
+    total_prune_bytes = 0
+
+    for guest_type, vmid in sorted(by_guest, key=lambda k: (int(k[1]), k[0])):
+        sets = sorted(by_guest[(guest_type, vmid)], key=lambda b: b.timestamp, reverse=True)
+        keep_sets = sets[: args.keep_last]
+        prune_sets = sets[args.keep_last :]
+        prune_bytes = sum(b.total_size for b in prune_sets)
+        print(
+            f"  {guest_type}-{vmid}: total={len(sets)} keep={len(keep_sets)} "
+            f"prune={len(prune_sets)} ({format_size(prune_bytes)})"
+        )
+        for b in prune_sets:
+            total_prune_sets += 1
+            total_prune_bytes += b.total_size
+            print(f"    - {b.prefix} ({len(b.files)} files, {format_size(b.total_size)})")
+            for filename, _ in sorted(b.files):
+                files_to_delete.append(filename)
+
+    if not files_to_delete:
+        print(f"[{mode}] Nothing to prune.")
+        return 0
+
+    print(
+        f"[{mode}] Target: {total_prune_sets} backups, {len(files_to_delete)} files, "
+        f"{format_size(total_prune_bytes)}"
+    )
+    if args.dry_run:
+        return 0
+
+    delete_remote_files(
+        args.rclone_bin, args.rclone_config, args.remote, files_to_delete
+    )
+    print(
+        f"[PRUNE] Deleted {total_prune_sets} backups ({len(files_to_delete)} files, "
+        f"{format_size(total_prune_bytes)})"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

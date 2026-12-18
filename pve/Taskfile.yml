@@ -5,4 +5,4 @@ tasks:
     desc: Deploy files to PVE
     cmds:
       - scp -rO etc usr var pve:/
-      - ssh root@pve 'chmod 755 /usr/local/sbin/proxmox-onedrive && systemctl daemon-reload && systemctl enable --now proxmox-onedrive-health.timer'
+      - ssh root@pve 'chmod 755 /usr/local/sbin/proxmox-onedrive /usr/local/sbin/proxmox-onedrive-sync /usr/local/sbin/proxmox-onedrive-prune && systemctl daemon-reload && systemctl enable --now proxmox-onedrive-health.timer'
