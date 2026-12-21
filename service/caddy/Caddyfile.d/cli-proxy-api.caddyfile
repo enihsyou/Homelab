@@ -1,7 +1,11 @@
 cli-proxy-api.home.kokomi.site {
+	redir /quota-bridge /quota-bridge/ 308
 	@images path /v1/images/*
 	handle @images {
 		reverse_proxy cli-proxy-api.docker:8317
+	}
+	handle_path /quota-bridge/* {
+		reverse_proxy cpa-quota-bridge.docker:8080
 	}
 	handle {
 		reverse_proxy cli-proxy-api.docker:8317 {

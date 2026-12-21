@@ -1,0 +1,650 @@
+#!/usr/bin/env python3
+"""Integration and mapping tests for the CLIProxyAPI quota bridge."""
+
+from __future__ import annotations
+
+import json
+import threading
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import quota_bridge as bridge
+
+
+def start_server(server):
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return thread
+
+
+def stop_server(server, thread):
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=3)
+
+
+def http_request(url, token=None, accept="application/json"):
+    headers = {"Accept": accept}
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, response.headers.get("Content-Type", ""), response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers.get("Content-Type", ""), error.read()
+
+
+def http_json(url, token=None):
+    status, _, raw = http_request(url, token)
+    return status, json.loads(raw.decode("utf-8"))
+
+
+class FakeHub:
+    def __init__(self, files, summary, minimax_quota):
+        self.files = files
+        self.summary = summary
+        self.minimax_quota = minimax_quota
+        self.requests = []
+        state = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def _json(self, status, payload):
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _authorized(self):
+                return self.headers.get("Authorization") == "Bearer hub-key"
+
+            def do_GET(self):
+                state.requests.append(
+                    {
+                        "method": "GET",
+                        "path": self.path,
+                        "auth": self.headers.get("Authorization"),
+                    }
+                )
+                if not self._authorized():
+                    self._json(401, {"error": "unauthorized"})
+                    return
+                parsed = urllib.parse.urlsplit(self.path)
+                if parsed.path == "/v0/management/auth-files":
+                    self._json(200, {"files": state.files})
+                    return
+                if parsed.path == "/v0/management/quota/providers":
+                    self._json(
+                        200,
+                        {
+                            "providers": [
+                                {
+                                    "plugin_id": "cpa-minimax-oauth",
+                                    "provider": "minimax",
+                                    "supported_providers": ["minimax"],
+                                }
+                            ]
+                        },
+                    )
+                    return
+                if parsed.path == "/v0/management/auth-files/download":
+                    query = urllib.parse.parse_qs(parsed.query)
+                    if query.get("name") == ["copilot-1.json"]:
+                        self._json(
+                            200,
+                            {
+                                "refresh_token": "gh-token",
+                                "access_token": "copilot-access-token",
+                                "username": "octo",
+                                "type": "copilot",
+                            },
+                        )
+                        return
+                    self._json(404, {"error": "auth file not found"})
+                    return
+                self._json(404, {"error": "not found"})
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                state.requests.append(
+                    {
+                        "method": "POST",
+                        "path": self.path,
+                        "auth": self.headers.get("Authorization"),
+                        "body": body,
+                    }
+                )
+                if not self._authorized():
+                    self._json(401, {"error": "unauthorized"})
+                    return
+                if self.path == "/v0/management/quota/fetch":
+                    if body.get("auth_index") == "idx-mini":
+                        self._json(200, state.minimax_quota)
+                        return
+                    self._json(501, {"error": "no quota provider available for credential"})
+                    return
+                if self.path != "/v0/management/api-call":
+                    self._json(404, {"error": "not found"})
+                    return
+                url = body.get("url", "")
+                if "daily-cloudcode-pa.googleapis.com" in url:
+                    self._json(200, {"status_code": 500, "body": "daily unavailable"})
+                    return
+                data = json.loads(body.get("data", "{}"))
+                if (
+                    body.get("auth_index") == "idx-ag"
+                    and url.endswith(":retrieveUserQuotaSummary")
+                    and data.get("project") == "proj-123"
+                ):
+                    self._json(200, {"status_code": 200, "body": json.dumps(state.summary)})
+                    return
+                self._json(200, {"status_code": 400, "body": "bad request"})
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = start_server(self.server)
+        self.port = self.server.server_address[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+
+    def close(self):
+        stop_server(self.server, self.thread)
+
+
+class FakeCopilot:
+    def __init__(self, payload):
+        self.payload = payload
+        self.requests = []
+        state = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_GET(self):
+                state.requests.append(
+                    {
+                        "path": self.path,
+                        "authorization": self.headers.get("Authorization"),
+                        "user_agent": self.headers.get("User-Agent"),
+                        "editor_version": self.headers.get("Editor-Version"),
+                    }
+                )
+                if (
+                    self.path == "/copilot_internal/user"
+                    and self.headers.get("Authorization") == "Bearer gh-token"
+                ):
+                    body = json.dumps(state.payload).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                body = b'{"message":"Bad credentials"}'
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = start_server(self.server)
+        self.port = self.server.server_address[1]
+        self.url = f"http://127.0.0.1:{self.port}/copilot_internal/user"
+
+    def close(self):
+        stop_server(self.server, self.thread)
+
+
+class BridgeTestCase(unittest.TestCase):
+    def setUp(self):
+        now = datetime.now(timezone.utc)
+        self.summary = {
+            "groups": [
+                {
+                    "displayName": "Gemini Models",
+                    "buckets": [
+                        {
+                            "bucketId": "gemini-5h",
+                            "window": "5h",
+                            "remainingFraction": 0.8,
+                            "description": "You have used some of your 5-hour limit.",
+                            "resetTime": (now + timedelta(hours=3)).strftime(
+                                "%Y-%m-%dT%H:%M:%SZ"
+                            ),
+                        },
+                        {
+                            "bucketId": "gemini-weekly",
+                            "window": "weekly",
+                            "remainingFraction": 1,
+                            "resetTime": (now + timedelta(days=7)).strftime(
+                                "%Y-%m-%dT%H:%M:%SZ"
+                            ),
+                        },
+                        {
+                            "bucketId": "gemini-disabled",
+                            "window": "5h",
+                            "remainingFraction": 0.1,
+                            "disabled": True,
+                        },
+                    ],
+                },
+                {
+                    "displayName": "Claude and GPT models",
+                    "buckets": [
+                        {
+                            "bucketId": "3p-5h",
+                            "window": "5h",
+                            "remainingFraction": 0.25,
+                            "description": "Claude and GPT bucket.",
+                            "resetTime": (now + timedelta(hours=2)).strftime(
+                                "%Y-%m-%dT%H:%M:%SZ"
+                            ),
+                        },
+                        {
+                            "bucketId": "3p-weekly",
+                            "window": "weekly",
+                            "remaining_fraction": 0.5,
+                            "reset_time": "1970-01-01T00:00:00Z",
+                        },
+                    ],
+                },
+            ]
+        }
+        self.minimax_quota = {
+            "subscription": {"plan": "M Plan Build", "tierName": "Build"},
+            "summary": [{"key": "credits_expiring_7d", "label": "7 天内过期", "value": 1200}],
+            "groups": [
+                {
+                    "displayName": "M Plan Build",
+                    "buckets": [
+                        {
+                            "window": "5h",
+                            "remainingFraction": 0.99,
+                            "resetTime": (now + timedelta(hours=4)).strftime(
+                                "%Y-%m-%dT%H:%M:%SZ"
+                            ),
+                            "description": "剩余 99%",
+                        },
+                        {
+                            "window": "weekly",
+                            "remainingFraction": 0.78,
+                            "resetTime": (now + timedelta(days=3)).strftime(
+                                "%Y-%m-%dT%H:%M:%SZ"
+                            ),
+                            "description": "剩余 78%",
+                        },
+                    ],
+                },
+                {
+                    "displayName": "积分",
+                    "buckets": [
+                        {
+                            "window": "余额",
+                            "remainingFraction": 0.9333333333333333,
+                            "description": "14000 积分",
+                        }
+                    ],
+                },
+            ],
+        }
+        self.copilot_payload = {
+            "login": "octo",
+            "copilot_plan": "individual",
+            "quota_reset_date": "2027-01-01",
+            "quota_snapshots": {
+                "chat": {
+                    "percent_remaining": 100.0,
+                    "unlimited": True,
+                    "has_quota": True,
+                },
+                "completions": {
+                    "percent_remaining": 100.0,
+                    "unlimited": True,
+                    "has_quota": True,
+                },
+                "premium_interactions": {
+                    "percent_remaining": 98.2,
+                    "unlimited": False,
+                    "has_quota": True,
+                    "remaining": 1473,
+                    "entitlement": 1500,
+                },
+            },
+        }
+        self.files = [
+            {"id": "codex.json", "auth_index": "idx-codex", "provider": "codex"},
+            {
+                "id": "ag.json",
+                "name": "ag.json",
+                "auth_index": "idx-ag",
+                "provider": "antigravity",
+                "project_id": "proj-123",
+                "email": "ag@example.com",
+            },
+            {
+                "id": "ag-off.json",
+                "auth_index": "idx-off",
+                "provider": "antigravity",
+                "project_id": "proj-off",
+                "disabled": True,
+            },
+            {
+                "id": "ag-noproj.json",
+                "auth_index": "idx-noproj",
+                "provider": "antigravity",
+            },
+            {
+                "id": "MiniMax-M-Plan-CN.json",
+                "name": "MiniMax-M-Plan-CN.json",
+                "auth_index": "idx-mini",
+                "provider": "minimax",
+                "supports_quota": True,
+                "quota_provider": "minimax",
+                "email": "mini@example.com",
+            },
+            {
+                "id": "copilot-1.json",
+                "name": "copilot-1.json",
+                "auth_index": "idx-cop",
+                "provider": "copilot",
+            },
+            {"id": "mystery.json", "auth_index": "idx-mystery", "provider": "mystery"},
+        ]
+        self.hub = FakeHub(self.files, self.summary, self.minimax_quota)
+        self.copilot = FakeCopilot(self.copilot_payload)
+        self.client = bridge.CliproxyApi(
+            f"{self.hub.url}/management.html",
+            "hub-key",
+            timeout=3,
+            copilot_api_url=self.copilot.url,
+        )
+        self.service = ThreadingHTTPServer(
+            ("127.0.0.1", 0), bridge.make_handler(self.client, "t3-secret")
+        )
+        self.service_thread = start_server(self.service)
+        self.service_port = self.service.server_address[1]
+        self.service_url = f"http://127.0.0.1:{self.service_port}"
+
+    def tearDown(self):
+        stop_server(self.service, self.service_thread)
+        self.hub.close()
+        self.copilot.close()
+
+    def test_quota_endpoint_returns_t3_payload_for_all_supported_providers(self):
+        status, payload = http_json(f"{self.service_url}/quota", token="t3-secret")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["version"], 1)
+        accounts = payload["accounts"]
+        self.assertEqual([a["providerInstanceId"] for a in accounts], [
+            "antigravity",
+            "minimax",
+            "copilot",
+        ])
+        ids = [a["id"] for a in accounts]
+        self.assertNotIn("codex.json", ids)
+        self.assertNotIn("ag-off.json", ids)
+        self.assertNotIn("ag-noproj.json", ids)
+        self.assertNotIn("mystery.json", ids)
+
+        antigravity, minimax, copilot = accounts
+        self.assertEqual(antigravity["label"], "ag@example.com")
+        self.assertEqual(
+            [w["id"] for w in antigravity["windows"]],
+            ["3p-5h", "gemini-5h", "3p-weekly", "gemini-weekly"],
+        )
+        ag_windows = {w["id"]: w for w in antigravity["windows"]}
+        self.assertEqual(ag_windows["gemini-5h"]["label"], "Gemini · 5-hour")
+        self.assertEqual(ag_windows["gemini-5h"]["usedPercent"], 20.0)
+        self.assertEqual(ag_windows["gemini-5h"]["kind"], "session")
+        self.assertIn("resetsAt", ag_windows["gemini-5h"])
+        self.assertNotIn("resetsAt", ag_windows["gemini-weekly"])
+        self.assertEqual(ag_windows["3p-5h"]["label"], "Claude & GPT (shared) · 5-hour")
+        self.assertEqual(ag_windows["3p-5h"]["usedPercent"], 75.0)
+        self.assertEqual(ag_windows["3p-weekly"]["usedPercent"], 50.0)
+        self.assertNotIn("resetsAt", ag_windows["3p-weekly"])
+
+        self.assertEqual(minimax["label"], "mini@example.com")
+        self.assertEqual(
+            [w["id"] for w in minimax["windows"]],
+            ["minimax-5h", "minimax-weekly", "minimax-credits"],
+        )
+        mini_windows = {w["id"]: w for w in minimax["windows"]}
+        self.assertEqual(mini_windows["minimax-5h"]["kind"], "session")
+        self.assertEqual(mini_windows["minimax-5h"]["label"], "MiniMax · 5-hour")
+        self.assertEqual(mini_windows["minimax-5h"]["usedPercent"], 1.0)
+        self.assertIn("resetsAt", mini_windows["minimax-5h"])
+        self.assertEqual(mini_windows["minimax-weekly"]["kind"], "weekly")
+        self.assertEqual(mini_windows["minimax-weekly"]["usedPercent"], 22.0)
+        self.assertEqual(mini_windows["minimax-credits"]["kind"], "other")
+        self.assertEqual(mini_windows["minimax-credits"]["label"], "MiniMax · Credits")
+        self.assertEqual(mini_windows["minimax-credits"]["usedPercent"], 6.6667)
+        self.assertNotIn("resetsAt", mini_windows["minimax-credits"])
+
+        self.assertEqual(copilot["label"], "octo")
+        self.assertEqual(
+            [w["id"] for w in copilot["windows"]],
+            ["copilot-premium-interactions"],
+        )
+        copilot_window = copilot["windows"][0]
+        self.assertEqual(copilot_window["kind"], "monthly")
+        self.assertEqual(copilot_window["label"], "Copilot · Premium requests")
+        self.assertEqual(copilot_window["usedPercent"], 1.8)
+        self.assertEqual(copilot_window["resetsAt"], "2027-01-01T00:00:00.000Z")
+
+        for account in accounts:
+            self.assertTrue(account["id"].strip())
+            self.assertTrue(account["label"].strip())
+            for window in account["windows"]:
+                self.assertIn(window["kind"], ("session", "weekly", "monthly", "other"))
+                self.assertGreaterEqual(window["usedPercent"], 0)
+                self.assertLessEqual(window["usedPercent"], 100)
+                self.assertTrue(window["label"].strip())
+                self.assertTrue(window["id"].strip())
+                if "resetsAt" in window:
+                    datetime.fromisoformat(window["resetsAt"].replace("Z", "+00:00"))
+
+    def test_hub_and_copilot_requests(self):
+        status, _ = http_json(f"{self.service_url}/quota", token="t3-secret")
+        self.assertEqual(status, 200)
+        management_calls = [
+            r for r in self.hub.requests if r["path"].startswith("/v0/management/")
+        ]
+        self.assertTrue(management_calls)
+        for call in management_calls:
+            self.assertEqual(call["auth"], "Bearer hub-key")
+
+        api_calls = [r for r in self.hub.requests if r["path"] == "/v0/management/api-call"]
+        self.assertEqual(len(api_calls), 2)
+        self.assertIn("daily-cloudcode-pa.googleapis.com", api_calls[0]["body"]["url"])
+        self.assertIn("cloudcode-pa.googleapis.com", api_calls[1]["body"]["url"])
+        for call in api_calls:
+            body = call["body"]
+            self.assertEqual(body["auth_index"], "idx-ag")
+            self.assertEqual(body["method"], "POST")
+            self.assertEqual(body["data"], '{"project":"proj-123"}')
+            self.assertEqual(body["header"]["Authorization"], "Bearer $TOKEN$")
+            self.assertEqual(body["header"]["Content-Type"], "application/json")
+            self.assertTrue(body["header"]["User-Agent"].startswith("antigravity/hub/2.24.0 "))
+
+        fetch_calls = [r for r in self.hub.requests if r["path"] == "/v0/management/quota/fetch"]
+        self.assertEqual(len(fetch_calls), 1)
+        self.assertEqual(fetch_calls[0]["body"], {"auth_index": "idx-mini"})
+
+        downloads = [
+            r["path"] for r in self.hub.requests if "auth-files/download" in r["path"]
+        ]
+        self.assertEqual(len(downloads), 1)
+        self.assertIn("name=copilot-1.json", downloads[0])
+
+        self.assertEqual(len(self.copilot.requests), 1)
+        copilot_request = self.copilot.requests[0]
+        self.assertEqual(copilot_request["path"], "/copilot_internal/user")
+        self.assertEqual(copilot_request["authorization"], "Bearer gh-token")
+        self.assertTrue(copilot_request["user_agent"].startswith("copilot/"))
+        self.assertEqual(copilot_request["editor_version"], "copilot-cli/1.0.117")
+
+    def test_bearer_token_health_dashboard_and_404(self):
+        status, payload = http_json(f"{self.service_url}/quota")
+        self.assertEqual(status, 401)
+        self.assertEqual(payload, {"error": "unauthorized"})
+        status, payload = http_json(f"{self.service_url}/quota", token="wrong")
+        self.assertEqual(status, 401)
+        status, payload = http_json(f"{self.service_url}/healthz")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"ok": True})
+
+        status, content_type, raw = http_request(f"{self.service_url}/", accept="text/html")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", content_type)
+        page = raw.decode("utf-8")
+        self.assertIn("CLIProxyAPI 配额", page)
+        self.assertNotIn("ag@example.com", page)
+        self.assertNotIn("gh-token", page)
+
+        status, _, _ = http_request(f"{self.service_url}/nope")
+        self.assertEqual(status, 404)
+
+    def test_quota_query_string_is_accepted(self):
+        status, payload = http_json(f"{self.service_url}/quota?fresh=1", token="t3-secret")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(payload["accounts"]), 3)
+
+    def test_hub_auth_failure_is_reported_as_502(self):
+        bad_client = bridge.CliproxyApi(
+            self.hub.url,
+            "wrong-key",
+            timeout=3,
+            copilot_api_url=self.copilot.url,
+        )
+        service = ThreadingHTTPServer(("127.0.0.1", 0), bridge.make_handler(bad_client))
+        thread = start_server(service)
+        try:
+            status, payload = http_json(f"http://127.0.0.1:{service.server_address[1]}/quota")
+            self.assertEqual(status, 502)
+            self.assertIn("HTTP 401", payload["error"])
+        finally:
+            stop_server(service, thread)
+
+
+class MappingTestCase(unittest.TestCase):
+    def test_normalize_base_url(self):
+        self.assertEqual(
+            bridge.normalize_base_url("https://hub.example.ts.net:8318/management.html"),
+            "https://hub.example.ts.net:8318",
+        )
+        self.assertEqual(
+            bridge.normalize_base_url("https://hub.example/base/management.html"),
+            "https://hub.example/base",
+        )
+        self.assertEqual(
+            bridge.normalize_base_url("https://hub.example/"),
+            "https://hub.example",
+        )
+        with self.assertRaises(bridge.BridgeError):
+            bridge.normalize_base_url("ftp://hub.example")
+
+    def test_antigravity_snake_case_top_level_buckets_and_reset_rules(self):
+        requested_at = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+        summary = {
+            "buckets": [
+                {
+                    "bucket_id": "gemini-5h",
+                    "window": "5h",
+                    "remaining_fraction": 1.0,
+                    "reset_time": "2026-12-21T17:00:00Z",
+                },
+                {
+                    "bucket_id": "gemini-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": 1.0,
+                    "description": "",
+                    "reset_time": "2026-12-28T12:00:00Z",
+                },
+                {
+                    "bucket_id": "custom",
+                    "remaining_fraction": 1.0,
+                    "display_name": "Other quota",
+                },
+            ]
+        }
+        windows = {w["id"]: w for w in bridge.antigravity_windows(summary, requested_at)}
+        self.assertNotIn("resetsAt", windows["gemini-5h"])
+        self.assertEqual(windows["gemini-weekly"]["resetsAt"], "2026-12-28T12:00:00.000Z")
+        self.assertEqual(windows["custom"]["kind"], "other")
+        self.assertEqual(windows["custom"]["label"], "custom · Other quota")
+
+    def test_plugin_quota_windows_generic_provider_and_collisions(self):
+        requested_at = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+        quota = {
+            "groups": [
+                {
+                    "displayName": "Plan",
+                    "buckets": [
+                        {
+                            "window": "5h",
+                            "remainingFraction": 0.5,
+                            "resetTime": "2026-12-21T15:00:00Z",
+                        },
+                        {
+                            "window": "weekly",
+                            "remainingFraction": 1.0,
+                            "resetTime": "2026-12-28T12:00:00Z",
+                            "description": "剩余 100%",
+                        },
+                    ],
+                },
+                {
+                    "displayName": "Extra",
+                    "buckets": [
+                        {"window": "5h", "remainingFraction": 0.9},
+                        {"window": "custom", "remainingFraction": 0.25, "disabled": False},
+                    ],
+                },
+            ]
+        }
+        windows = {w["id"]: w for w in bridge.hub_quota_windows(quota, "kiro", requested_at)}
+        self.assertEqual(windows["kiro-5h"]["label"], "Kiro · 5-hour")
+        self.assertEqual(windows["kiro-5h"]["usedPercent"], 50.0)
+        self.assertIn("resetsAt", windows["kiro-5h"])
+        self.assertEqual(windows["kiro-5h-2"]["usedPercent"], 10.0)
+        self.assertEqual(windows["kiro-weekly"]["resetsAt"], "2026-12-28T12:00:00.000Z")
+        self.assertEqual(windows["kiro-custom"]["kind"], "other")
+        self.assertEqual(windows["kiro-custom"]["label"], "Kiro · custom")
+
+    def test_copilot_windows_skip_unlimited_and_handle_missing_reset(self):
+        payload = {
+            "quota_snapshots": {
+                "premium_interactions": {
+                    "percent_remaining": 75.5,
+                    "unlimited": False,
+                    "has_quota": True,
+                },
+                "chat": {"percent_remaining": 100, "unlimited": True},
+                "empty": {"percent_remaining": 50, "has_quota": False},
+            }
+        }
+        windows = bridge.copilot_windows(payload)
+        self.assertEqual(len(windows), 1)
+        self.assertEqual(windows[0]["id"], "copilot-premium-interactions")
+        self.assertEqual(windows[0]["kind"], "other")
+        self.assertEqual(windows[0]["usedPercent"], 24.5)
+        self.assertNotIn("resetsAt", windows[0])
+        self.assertIsNone(bridge.parse_reset_date("not-a-date"))
+        self.assertEqual(
+            bridge.parse_reset_date("2027-01-01"),
+            datetime(2027, 1, 1, tzinfo=timezone.utc),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

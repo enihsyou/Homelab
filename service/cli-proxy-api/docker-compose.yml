@@ -69,6 +69,20 @@ services:
       - cpa-usage-keeper-data:/keeper:ro
       - oh-my-cpa-data:/omc:ro
 
+  cpa-quota-bridge:
+    container_name: cpa-quota-bridge
+    build: ./quota-bridge
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    user: "10001:102"
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      CPA_URL: http://cli-proxy-api:8317
+      CPA_MANAGEMENT_KEY: ${MANAGEMENT_KEY:?Set MANAGEMENT_KEY in .env}
+      QUOTA_HTTP_TOKEN: ${QUOTA_BRIDGE_TOKEN:?Set QUOTA_BRIDGE_TOKEN in .env}
+    networks: [docker]
+
 networks:
   metrics:
     external: true

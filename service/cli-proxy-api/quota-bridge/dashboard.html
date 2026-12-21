@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLIProxyAPI 配额</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f6f8;
+    --card: #ffffff;
+    --text: #17202a;
+    --muted: #667085;
+    --border: #e2e8f0;
+    --track: #e8edf2;
+    --good: #16a34a;
+    --warn: #d97706;
+    --bad: #dc2626;
+    --accent: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e141b;
+      --card: #161f29;
+      --text: #e6edf3;
+      --muted: #93a1b1;
+      --border: #273341;
+      --track: #223040;
+      --good: #34d399;
+      --warn: #fbbf24;
+      --bad: #f87171;
+      --accent: #60a5fa;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 18px 48px; }
+  header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+  h1 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: .01em; }
+  .sub { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  .actions { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+  button {
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 7px 13px;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .55; cursor: default; }
+  .provider { margin-bottom: 26px; }
+  .provider h2 {
+    margin: 0 0 10px;
+    font-size: 15px;
+    font-weight: 650;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .count { color: var(--muted); font-weight: 400; font-size: 12px; }
+  .accounts { display: grid; gap: 12px; }
+  .account {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .account h3 {
+    margin: 0 0 10px;
+    font-size: 14px;
+    font-weight: 600;
+    word-break: break-word;
+  }
+  .window { margin-top: 12px; }
+  .window-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+    margin-bottom: 6px;
+  }
+  .window-label { color: var(--text); }
+  .window-value { color: var(--muted); white-space: nowrap; }
+  .track {
+    height: 8px;
+    border-radius: 999px;
+    background: var(--track);
+    overflow: hidden;
+  }
+  .fill { height: 100%; border-radius: inherit; transition: width .35s ease; }
+  .good { background: var(--good); }
+  .warn { background: var(--warn); }
+  .bad { background: var(--bad); }
+  .reset { margin-top: 5px; font-size: 12px; color: var(--muted); }
+  .gate, .empty {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+    font-size: 14px;
+  }
+  .gate form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .gate label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); flex: 1 1 260px; }
+  .gate input {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+  }
+  .error { color: var(--bad); font-size: 13px; margin: 10px 0 0; }
+  footer { margin-top: 28px; color: var(--muted); font-size: 12px; }
+  code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>CLIProxyAPI 配额</h1>
+      <p class="sub">Antigravity、MiniMax、Copilot 等 T3 Code 内置来源跳过的账号；Codex、Claude、Grok 在 T3 中直接显示。</p>
+    </div>
+    <div class="actions">
+      <span id="updated"></span>
+      <button id="refresh" type="button">刷新</button>
+    </div>
+  </header>
+
+  <section id="token-gate" class="gate" hidden>
+    <form id="token-form">
+      <label for="token">访问令牌
+        <input id="token" type="password" autocomplete="off" placeholder="Bearer token">
+      </label>
+      <button type="submit">查看配额</button>
+    </form>
+    <p id="token-error" class="error" hidden></p>
+  </section>
+
+  <p id="error" class="error" hidden></p>
+  <div id="content"></div>
+  <p id="empty" class="empty" hidden>当前没有可显示的配额账号。</p>
+
+  <footer>数据来自 <code>/quota</code>，每 60 秒自动刷新。</footer>
+</main>
+<script>
+const TOKEN_KEY = "cpa-quota-token";
+const PROVIDER_LABELS = { antigravity: "Antigravity", minimax: "MiniMax", copilot: "Copilot" };
+const PROVIDER_ORDER = { antigravity: 0, minimax: 1, copilot: 2 };
+const content = document.getElementById("content");
+const gate = document.getElementById("token-gate");
+const tokenInput = document.getElementById("token");
+const tokenError = document.getElementById("token-error");
+const errorBox = document.getElementById("error");
+const emptyBox = document.getElementById("empty");
+const updated = document.getElementById("updated");
+const refreshButton = document.getElementById("refresh");
+let loading = false;
+
+tokenInput.value = localStorage.getItem(TOKEN_KEY) || "";
+
+function remainingPercent(window) {
+  const used = Math.max(0, Math.min(100, Number(window.usedPercent) || 0));
+  return Math.round(100 - used);
+}
+
+function barClass(remaining) {
+  if (remaining <= 20) return "bad";
+  if (remaining <= 50) return "warn";
+  return "good";
+}
+
+function formatDuration(ms) {
+  const minutes = Math.max(1, Math.round(ms / 60000));
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const mins = minutes % 60;
+  if (days > 0) return days + " 天 " + hours + " 小时";
+  if (hours > 0) return hours + " 小时 " + mins + " 分钟";
+  return mins + " 分钟";
+}
+
+function formatReset(iso, now) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const absolute = date.toLocaleString("zh-CN", {
+    month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false
+  });
+  const diff = date.getTime() - now;
+  if (diff <= 0) return absolute + " 重置 · 即将重置";
+  return absolute + " 重置 · 还剩 " + formatDuration(diff);
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function render(payload) {
+  content.replaceChildren();
+  const now = Date.now();
+  const groups = new Map();
+  for (const account of payload.accounts || []) {
+    const provider = account.providerInstanceId || "other";
+    if (!groups.has(provider)) groups.set(provider, []);
+    groups.get(provider).push(account);
+  }
+  if (groups.size === 0) {
+    emptyBox.hidden = false;
+    return;
+  }
+  emptyBox.hidden = true;
+  const providers = [...groups.keys()].sort((a, b) =>
+    (PROVIDER_ORDER[a] ?? 9) - (PROVIDER_ORDER[b] ?? 9) || a.localeCompare(b)
+  );
+  for (const provider of providers) {
+    const accounts = groups.get(provider);
+    const section = el("section", "provider");
+    const heading = el("h2", "", PROVIDER_LABELS[provider] || provider);
+    heading.append(el("span", "count", accounts.length + " 个账号"));
+    section.append(heading);
+    const list = el("div", "accounts");
+    for (const account of accounts) {
+      const card = el("article", "account");
+      card.append(el("h3", "", account.label || account.id));
+      for (const window of account.windows || []) {
+        const remaining = remainingPercent(window);
+        const block = el("div", "window");
+        const head = el("div", "window-head");
+        head.append(el("span", "window-label", window.label || window.id));
+        head.append(el("span", "window-value", "剩余 " + remaining + "%"));
+        const track = el("div", "track");
+        const fill = el("div", "fill " + barClass(remaining));
+        fill.style.width = remaining + "%";
+        track.append(fill);
+        block.append(head, track);
+        const resetText = window.resetsAt ? formatReset(window.resetsAt, now) : "";
+        if (resetText) block.append(el("div", "reset", resetText));
+        card.append(block);
+      }
+      list.append(card);
+    }
+    section.append(list);
+    content.append(section);
+  }
+}
+
+function showError(message) {
+  errorBox.textContent = message;
+  errorBox.hidden = !message;
+}
+
+function showGate(show) {
+  gate.hidden = !show;
+  if (show) tokenInput.focus();
+}
+
+async function load() {
+  if (loading) return;
+  loading = true;
+  refreshButton.disabled = true;
+  showError("");
+  try {
+    const token = tokenInput.value.trim();
+    const headers = { Accept: "application/json" };
+    if (token) headers.Authorization = "Bearer " + token;
+    const basePath = location.pathname.replace(/\/+$/, "");
+    const response = await fetch(basePath + "/quota", { headers, cache: "no-store" });
+    if (response.status === 401) {
+      showGate(true);
+      content.replaceChildren();
+      emptyBox.hidden = true;
+      return;
+    }
+    if (!response.ok) {
+      let detail = "";
+      try {
+        const body = await response.json();
+        detail = body && body.error ? ": " + body.error : "";
+      } catch (_) {}
+      throw new Error("HTTP " + response.status + detail);
+    }
+    const payload = await response.json();
+    showGate(false);
+    render(payload);
+    updated.textContent = "更新于 " + new Date().toLocaleTimeString("zh-CN", { hour12: false });
+  } catch (err) {
+    showError("读取配额失败：" + (err && err.message ? err.message : String(err)));
+  } finally {
+    loading = false;
+    refreshButton.disabled = false;
+  }
+}
+
+document.getElementById("token-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const token = tokenInput.value.trim();
+  if (!token) {
+    tokenError.textContent = "请输入令牌。";
+    tokenError.hidden = false;
+    return;
+  }
+  tokenError.hidden = true;
+  localStorage.setItem(TOKEN_KEY, token);
+  load();
+});
+
+refreshButton.addEventListener("click", () => load());
+load();
+setInterval(() => load(), 60000);
+</script>
+</body>
+</html>

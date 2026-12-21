@@ -22,7 +22,7 @@ tasks:
   init:
     desc: Initialize volumes, container, and configuration
     requires:
-      vars: [MANAGEMENT_KEY]
+      vars: [MANAGEMENT_KEY, QUOTA_BRIDGE_TOKEN]
     cmds:
       - docker volume create cli-proxy-api-config
       - docker volume create cli-proxy-api-auth

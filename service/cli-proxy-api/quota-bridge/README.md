@@ -1,0 +1,44 @@
+# T3 Code 配额桥接
+
+T3 Code 的 CLIProxyAPI 来源原生只读取 Codex、Claude 和 Grok 账号。这个服务通过 hub 的管理接口读取其余账号的配额，转成 T3 Code 的 HTTP quota source 格式，并提供网页版进度条面板。
+
+- `GET /quota`：T3 Code 使用的 JSON。账号按 provider 归入 `providerInstanceId`。
+- `GET /`：浏览器面板，每 60 秒刷新；接口需要令牌时在页面输入一次，保存在浏览器本地。
+- `GET /healthz`：存活检查，不访问 hub。
+
+支持的数据来源：
+
+| Provider | 读取方式 |
+| --- | --- |
+| Antigravity | `/v0/management/api-call` 调 `retrieveUserQuotaSummary`，daily 失败时回退到 prod |
+| MiniMax 等插件配额 | `/v0/management/quota/fetch`，把返回的 `groups[].buckets[]` 转成窗口 |
+| Copilot | 下载该账号的 auth 文件，用其中 GitHub 令牌调 `api.github.com/copilot_internal/user`，只展示有限的额度快照 |
+
+Codex、Claude、Grok 由 T3 Code 原生读取并显示为泳道进度条，这里跳过以免重复。禁用账号、缺少项目或令牌的账号会记日志后跳过。令牌只在内存中使用，不写日志也不出现在响应里。
+
+## 运行
+
+在 `service/cli-proxy-api` 下执行。需要 `.env` 中已有 `MANAGEMENT_KEY` 和 `QUOTA_BRIDGE_TOKEN`，且 `docker` 网络已存在。
+
+```sh
+docker compose up -d --no-deps --build cpa-quota-bridge
+docker compose logs --tail 20 cpa-quota-bridge
+```
+
+Caddy 在现有 `cli-proxy-api.home.kokomi.site` 站点下用 `handle_path /quota-bridge/*` 反代到 `cpa-quota-bridge.docker:8080`，所以接口是 https://cli-proxy-api.home.kokomi.site/quota-bridge/quota，面板是 https://cli-proxy-api.home.kokomi.site/quota-bridge/。改完 Caddy 配置后在 `service/caddy` 执行 `task reload`。
+
+本地直接运行需要提供 hub 密钥，默认监听 `127.0.0.1:8787`：
+
+```sh
+CPA_MANAGEMENT_KEY='...' uv run --no-project python quota-bridge/quota_bridge.py
+```
+
+环境变量：`CPA_URL`（hub 地址）、`CPA_MANAGEMENT_KEY`（必填）、`QUOTA_HTTP_TOKEN`（可选 Bearer 校验）、`QUOTA_HOST`、`QUOTA_PORT`、`CPA_TIMEOUT`。
+
+## 测试
+
+在 `service/cli-proxy-api/quota-bridge` 下执行：
+
+```sh
+uv run --no-project python -B -m unittest test_quota_bridge
+```
