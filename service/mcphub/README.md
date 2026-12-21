@@ -2,7 +2,9 @@
 
 客户端使用 Bearer Token 连接 `https://mcphub.home.kokomi.site/mcp/$smart/shared`。PowerShell 中用单引号保留 `$smart`。Claude Code 设置 `alwaysLoad: false`。
 
-在 [管理后台](https://mcphub.home.kokomi.site/) 维护 `shared` 分组。已接入 Exa、Tavily、Parallel、Firecrawl（均用付费通道）、MiniMax、TinyFish、富途（只读行情 `quote:read`）和 Grafana。固定六个网页搜索工具和富途批量报价，其余工具通过智能路由按需发现。
+在 [管理后台](https://mcphub.home.kokomi.site/) 维护 `shared` 分组。固定 Tavily、Exa 和 Parallel 三个付费搜索工具。分组 Instructions 引导模型先选一个搜索引擎，结果不足或需要交叉验证时再切换。时效事实、新闻和域名过滤用 Tavily，技术文档和示例用 Exa，多角度研究用 Parallel。已知 URL 时直接用 Exa 分段读正文，或用 Parallel 按目标摘录长文。
+
+其余工具按需发现。MiniMax 用于图片理解，富途（`quote:read`）用于行情复盘，Grafana 用于只读查询和告警检查。修改看板使用有管理员权限的 GCX 命令行。工具描述和隐藏参数在上游服务的工具设置中维护，对引用该工具的所有分组生效。
 
 在管理后台 Intelligence 中开启智能路由和渐进式披露。选择 OpenAI 兼容接口，填写硅基流动地址 `https://api.siliconflow.cn/v1` 和 API Key，模型使用 `BAAI/bge-m3`，维度为 1024，编码为 `float`。工具描述及检索词会发送到硅基流动。pgvector 连接由 Compose 的 `DB_URL` 提供。
 
