@@ -1,0 +1,5 @@
+scrape_configs:
+  - job_name: cpa-usage-reconciler
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["cpa-usage-reconciler:9101"]

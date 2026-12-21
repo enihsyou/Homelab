@@ -56,7 +56,22 @@ services:
       - oh-my-cpa-data:/data
       - /etc/localtime:/etc/localtime:ro
 
+  cpa-usage-reconciler:
+    container_name: cpa-usage-reconciler
+    build: ./reconciler
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    user: "10001:102"
+    security_opt: ["no-new-privileges:true"]
+    networks: [metrics]
+    volumes:
+      - cpa-usage-keeper-data:/keeper:ro
+      - oh-my-cpa-data:/omc:ro
+
 networks:
+  metrics:
+    external: true
   docker:
     external: true
 
