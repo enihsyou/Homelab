@@ -1,5 +1,15 @@
 cli-proxy-api.home.kokomi.site {
-	reverse_proxy cli-proxy-api.docker:8317
+	@images path /v1/images/*
+	handle @images {
+		reverse_proxy cli-proxy-api.docker:8317
+	}
+	handle {
+		reverse_proxy cli-proxy-api.docker:8317 {
+			transport http {
+				response_header_timeout 90s
+			}
+		}
+	}
 }
 
 cpa-usage-keeper.home.kokomi.site {
