@@ -10,7 +10,7 @@
 
 ### 搜索与网页阅读
 
-分组 Instructions 让模型先选一个引擎，结果不足或需要独立来源验证时再切换。已知 URL 时直接提取。
+Shared 的工具发现和选用规则统一维护在 dotfiles 全局 `AGENTS.md` 的「工具发现」中，分组 Instructions 留空。部分客户端不会主动把 `initialize.instructions` 交给模型，按需工具的描述也要检索后才可见。全局规则让模型在首次检索前就知道该找什么。
 
 | 用途 | 工具 | 选择依据 |
 | --- | --- | --- |
@@ -35,7 +35,7 @@
 
 先区分分组白名单、固定展示和上游设置。只调整 Shared 的启停时改分组。Description 和 `hiddenParams` 会影响引用该工具的所有分组。描述写清选用条件，保留必要的中英文检索词。只隐藏可选参数，保留分页、时间范围等关键控制项。本次重写了 34 个描述，隐藏了 35 个参数。
 
-改完用新会话检查 `initialize` 的分组指令和 `tools/list` 的固定工具及参数。再用 `search_tools` 试搜「历史K线」「最近 N 根K线」「网页正文提取」和 `grafana alert`，确认首选分别为历史 K 线、最近 K 线、Exa 正文和 Grafana 告警。只有前三项直接带参数定义，其余先用 `describe_tool`。调用时传结果中的完整 `toolName`。
+改完用新会话确认全局规则已加载，`initialize.instructions` 只保留网关默认说明，再检查 `tools/list` 的固定工具及参数。用 `search_tools` 试搜「历史K线」「最近 N 根K线」「网页正文提取」和 `grafana alert`，确认首选分别为历史 K 线、最近 K 线、Exa 正文和 Grafana 告警。只有前三项直接带参数定义，其余先用 `describe_tool`。调用时传结果中的完整 `toolName`。
 
 ## 部署与维护
 
