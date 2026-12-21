@@ -2,9 +2,42 @@
 
 客户端使用 Bearer Token 连接 `https://mcphub.home.kokomi.site/mcp/$smart/shared`。PowerShell 中用单引号保留 `$smart`。Claude Code 设置 `alwaysLoad: false`。
 
-在 [管理后台](https://mcphub.home.kokomi.site/) 维护 `shared` 分组。固定 Tavily、Exa 和 Parallel 三个付费搜索工具。分组 Instructions 引导模型先选一个搜索引擎，结果不足或需要交叉验证时再切换。时效事实、新闻和域名过滤用 Tavily，技术文档和示例用 Exa，多角度研究用 Parallel。已知 URL 时直接用 Exa 分段读正文，或用 Parallel 按目标摘录长文。
+在 [管理后台](https://mcphub.home.kokomi.site/) 维护私有分组 `shared`。调整前先核对线上分组和上游配置。下文记录 2026-12-21 的取舍，实际启用范围以线上配置为准。
 
-其余工具按需发现。MiniMax 用于图片理解，富途（`quote:read`）用于行情复盘，Grafana 用于只读查询和告警检查。修改看板使用有管理员权限的 GCX 命令行。工具描述和隐藏参数在上游服务的工具设置中维护，对引用该工具的所有分组生效。
+## Shared 工具取舍
+
+业务工具从 78 个减到 34 个，其中固定工具从 7 个减到 3 个。客户端入口另有 `search_tools`、`describe_tool`、`call_tool`。固定工具会增加每次列出的参数和描述，按需工具主要影响检索结果。常用且用途明确的工具才固定，低频但有独特价值的工具按需保留。短期零调用不足以决定停用。
+
+### 搜索与网页阅读
+
+分组 Instructions 让模型先选一个引擎，结果不足或需要独立来源验证时再切换。已知 URL 时直接提取。
+
+| 用途 | 工具 | 选择依据 |
+| --- | --- | --- |
+| 固定搜索 | `tavily-tavily_search` | 时效事实、新闻、时间范围、限定域名 |
+| 固定搜索 | `exa-web_search_exa` | 按语义找技术文档、代码示例或特定页面 |
+| 固定搜索 | `parallel-web_search` | 围绕同一研究目标组合多个检索词 |
+| 按需阅读 | `exa-web_fetch_exa` | 批量读取 Markdown，长文按返回的 `offset` 续读 |
+| 按需摘录 | `parallel-web_fetch` | 用 `objective` 定位长文中的证据，隐藏 `full_content` 避免整篇进入上下文 |
+| 按需识图 | `minimax-understand_image` | 给缺少视觉能力的客户端提供图片理解和 OCR |
+
+五家提取工具都能读出 Docker Compose 启动顺序文档和中文 Promise 教程的关键内容。测试 RFC 9110 时，Exa 能续读，Parallel 能按问题找到 404 的定义，全文模式则返回约 47.6 万字符。Tavily 和 TinyFish 没命中目标章节，Firecrawl 超时。这组样本只覆盖公开技术文档。
+
+- TinyFish 和 Firecrawl 移出分组，保留上游配置。需要选择器、截图或复杂页面抓取时，用实际目标页复测再启用。常规提取需要备用渠道时再考虑 Tavily Extract。
+- MiniMax 搜索在 12 月 18–21 日的 32 次调用中超时 8 次。需要备用搜索时先复测稳定性。
+
+### 行情与监控
+
+- 富途（14 个，`quote:read`）用于短线复盘。最近 N 根用 `quote_cur_kline`，最后一根可能尚未收盘。指定区间用 `quote_history_kline`。保留交易日、复权、筹码分布、资金流、板块、证券信息和批量快照，另保留 `stock_snapshot` 提示词。实时行情走其他 API，不固定报价。期权、排行榜、逐笔、盘口、财报和评级不在当前分析范围内。
+- Grafana（14 个）只读查询数据源、Prometheus 指标、看板和告警。优先读摘要、面板查询或指定字段，按需取完整 JSON。修改看板用管理员权限的 GCX。文档、注解和版本历史暂不开放，需要截图时先确认已部署 Image Renderer。
+
+### 调整与验证
+
+先区分分组白名单、固定展示和上游设置。只调整 Shared 的启停时改分组。Description 和 `hiddenParams` 会影响引用该工具的所有分组。描述写清选用条件，保留必要的中英文检索词。只隐藏可选参数，保留分页、时间范围等关键控制项。本次重写了 34 个描述，隐藏了 35 个参数。
+
+改完用新会话检查 `initialize` 的分组指令和 `tools/list` 的固定工具及参数。再用 `search_tools` 试搜「历史K线」「最近 N 根K线」「网页正文提取」和 `grafana alert`，确认首选分别为历史 K 线、最近 K 线、Exa 正文和 Grafana 告警。只有前三项直接带参数定义，其余先用 `describe_tool`。调用时传结果中的完整 `toolName`。
+
+## 部署与维护
 
 在管理后台 Intelligence 中开启智能路由和渐进式披露。选择 OpenAI 兼容接口，填写硅基流动地址 `https://api.siliconflow.cn/v1` 和 API Key，模型使用 `BAAI/bge-m3`，维度为 1024，编码为 `float`。工具描述及检索词会发送到硅基流动。pgvector 连接由 Compose 的 `DB_URL` 提供。
 
