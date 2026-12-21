@@ -16,7 +16,7 @@ tasks:
     cmds:
       - task: root:pull-image
         vars:
-          IMAGES: eceasy/cli-proxy-api ghcr.io/willxup/cpa-usage-keeper
+          IMAGES: eceasy/cli-proxy-api ghcr.io/willxup/cpa-usage-keeper wiziscool/oh-my-cpa
       - docker compose up -d --pull never
 
   init:

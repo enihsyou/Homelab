@@ -23,6 +23,7 @@ services:
       - mcphub_data:/data
 
   vectors:
+    container_name: mcphub-vectors
     image: pgvector/pgvector:pg17
     restart: unless-stopped
     labels:

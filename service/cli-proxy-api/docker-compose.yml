@@ -28,6 +28,7 @@ services:
       CPA_MANAGEMENT_KEY: ${MANAGEMENT_KEY:?Set MANAGEMENT_KEY in .env}
       LOGIN_PASSWORD: ${KEEPER_LOGIN_PASSWORD:?Set KEEPER_LOGIN_PASSWORD in .env}
       CPA_PUBLIC_URL: https://cli-proxy-api.home.kokomi.site
+      CPA_REQUEST_LOG_ACCESS_ENABLED: true
     networks:
       - docker
     volumes:
@@ -45,15 +46,12 @@ services:
       OMCPA_CPA_MANAGEMENT_KEY: ${MANAGEMENT_KEY:?Set MANAGEMENT_KEY in .env}
       OMCPA_MASTER_KEY: ${OMCPA_MASTER_KEY:?Set OMCPA_MASTER_KEY in .env}
       OMCPA_DATA_DIR: /data
-      OMCPA_DEFAULT_LANGUAGE: zh
       OMCPA_USAGE_INGEST_MODE: subscribe
+      OMCPA_DEFAULT_LANGUAGE: zh
       OMCPA_USAGE_RETENTION_DAYS: "0"
       OMCPA_UPDATER_ENABLED: "false"
-      OMCPA_UPDATE_CHECK_ENABLED: "false"
-      OMCPA_UPDATE_CHECK_ON_PAGE_LOAD: "false"
     networks:
-      docker:
-        ipv4_address: 192.168.9.236
+      - docker
     volumes:
       - oh-my-cpa-data:/data
       - /etc/localtime:/etc/localtime:ro
