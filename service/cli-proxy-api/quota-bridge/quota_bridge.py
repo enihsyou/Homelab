@@ -309,6 +309,23 @@ def iter_summary_groups(summary: Any) -> list[tuple[str, list[Any]]]:
     return result
 
 
+def antigravity_window_sort_key(window: dict[str, Any]) -> tuple[int, str, int, str]:
+    bucket_id = str(window.get("id") or "").lower()
+    prefix, sep, _ = bucket_id.rpartition("-")
+    group_key = prefix if sep else bucket_id
+    label = str(window.get("label") or "").lower()
+    if bucket_id.startswith("gemini-") or label.startswith("gemini"):
+        rank = 0
+        key = group_key if bucket_id.startswith("gemini-") else "gemini"
+    elif bucket_id.startswith("3p-") or "claude" in label or "gpt" in label:
+        rank = 1
+        key = group_key if bucket_id.startswith("3p-") else "3p"
+    else:
+        rank = 2
+        key = group_key
+    return (rank, key, KIND_ORDER.get(window["kind"], 9), bucket_id)
+
+
 def antigravity_windows(summary: Any, requested_at: datetime) -> list[dict[str, Any]]:
     windows: dict[str, dict[str, Any]] = {}
     for group_name, buckets in iter_summary_groups(summary):
@@ -354,7 +371,7 @@ def antigravity_windows(summary: Any, requested_at: datetime) -> list[dict[str, 
                 window["resetsAt"] = format_iso(reset)
             windows[bucket_id] = window
 
-    return sorted(windows.values(), key=lambda item: (KIND_ORDER.get(item["kind"], 9), item["id"]))
+    return sorted(windows.values(), key=antigravity_window_sort_key)
 
 
 def window_slug(text: str, fallback_index: int) -> str:

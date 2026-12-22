@@ -400,7 +400,7 @@ class BridgeTestCase(unittest.TestCase):
         self.assertEqual(antigravity["label"], "ag@example.com")
         self.assertEqual(
             [w["id"] for w in antigravity["windows"]],
-            ["3p-5h", "gemini-5h", "3p-weekly", "gemini-weekly"],
+            ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"],
         )
         ag_windows = {w["id"]: w for w in antigravity["windows"]}
         self.assertEqual(ag_windows["gemini-5h"]["label"], "Gemini · 5-hour")
@@ -582,6 +582,61 @@ class MappingTestCase(unittest.TestCase):
         self.assertEqual(windows["gemini-weekly"]["resetsAt"], "2026-12-28T12:00:00.000Z")
         self.assertEqual(windows["custom"]["kind"], "other")
         self.assertEqual(windows["custom"]["label"], "custom · Other quota")
+
+    def test_antigravity_windows_prioritize_gemini_before_3p_and_5h_before_weekly(self):
+        requested_at = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+        summary = {
+            "groups": [
+                {
+                    "displayName": "Claude and GPT models",
+                    "buckets": [
+                        {"bucketId": "3p-weekly", "window": "weekly", "remainingFraction": 0.9},
+                        {"bucketId": "3p-5h", "window": "5h", "remainingFraction": 1.0},
+                    ],
+                },
+                {
+                    "displayName": "Gemini Argon",
+                    "buckets": [
+                        {
+                            "bucketId": "gemini-argon-weekly",
+                            "window": "weekly",
+                            "remainingFraction": 0.7,
+                        },
+                        {
+                            "bucketId": "gemini-argon-5h",
+                            "window": "5h",
+                            "remainingFraction": 0.8,
+                        },
+                    ],
+                },
+                {
+                    "displayName": "Other Models",
+                    "buckets": [
+                        {"bucketId": "custom", "remainingFraction": 0.6},
+                    ],
+                },
+                {
+                    "displayName": "Gemini Models",
+                    "buckets": [
+                        {"bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": 0.5},
+                        {"bucketId": "gemini-5h", "window": "5h", "remainingFraction": 0.4},
+                    ],
+                },
+            ]
+        }
+        windows = bridge.antigravity_windows(summary, requested_at)
+        self.assertEqual(
+            [w["id"] for w in windows],
+            [
+                "gemini-5h",
+                "gemini-weekly",
+                "gemini-argon-5h",
+                "gemini-argon-weekly",
+                "3p-5h",
+                "3p-weekly",
+                "custom",
+            ],
+        )
 
     def test_plugin_quota_windows_generic_provider_and_collisions(self):
         requested_at = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
