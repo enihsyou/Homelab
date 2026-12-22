@@ -12,6 +12,7 @@ services:
       - cli-proxy-api-config:/config
       - cli-proxy-api-auth:/root/.cli-proxy-api
       - cli-proxy-api-plugins:/CLIProxyAPI/plugins
+      - cpa-usage-stats-data:/usage-stats
     tmpfs:
       - /root/.cli-proxy-api/logs:size=384m,mode=0755
 
@@ -92,6 +93,8 @@ networks:
 volumes:
   cli-proxy-api-config:
     name: cli-proxy-api-config
+    external: true
+  cpa-usage-stats-data:
     external: true
   cli-proxy-api-auth:
     name: cli-proxy-api-auth
