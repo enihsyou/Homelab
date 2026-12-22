@@ -11,6 +11,7 @@ cli-proxy-api.home.kokomi.site {
 		reverse_proxy cli-proxy-api.docker:8317 {
 			transport http {
 				response_header_timeout 90s
+				read_timeout 90s
 			}
 		}
 	}
