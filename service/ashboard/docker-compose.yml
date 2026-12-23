@@ -8,9 +8,16 @@ services:
     restart: unless-stopped
     labels:
       service_repository: https://github.com/enihsyou/ashboard
+    volumes:
+      - ashboard_data:/data
     networks:
       - docker
 
 networks:
   docker:
+    external: true
+
+volumes:
+  ashboard_data:
+    # Pre-create via `docker volume create`
     external: true
