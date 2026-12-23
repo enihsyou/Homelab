@@ -12,13 +12,15 @@ services:
       - cli-proxy-api-config:/config
       - cli-proxy-api-auth:/root/.cli-proxy-api
       - cli-proxy-api-plugins:/CLIProxyAPI/plugins
+      - cpa-usage-stats-data:/usage-stats
     tmpfs:
       - /root/.cli-proxy-api/logs:size=384m,mode=0755
 
   cpa-usage-keeper:
+    profiles: [legacy]
     container_name: cpa-usage-keeper
     image: ghcr.io/willxup/cpa-usage-keeper
-    restart: unless-stopped
+    restart: "no"
     healthcheck:
       disable: true
     labels:
@@ -62,11 +64,13 @@ services:
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
-    user: "10001:102"
+    user: "10001:10001"
+    environment:
+      STATS_SINCE: "2026-12-22T11:59:48.603+08:00"
     security_opt: ["no-new-privileges:true"]
     networks: [metrics]
     volumes:
-      - cpa-usage-keeper-data:/keeper:ro
+      - cpa-usage-stats-data:/stats:ro
       - oh-my-cpa-data:/omc:ro
 
   cpa-quota-bridge:
@@ -92,6 +96,8 @@ networks:
 volumes:
   cli-proxy-api-config:
     name: cli-proxy-api-config
+    external: true
+  cpa-usage-stats-data:
     external: true
   cli-proxy-api-auth:
     name: cli-proxy-api-auth

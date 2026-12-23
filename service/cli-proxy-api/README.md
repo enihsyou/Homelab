@@ -5,7 +5,7 @@
 ## 首次部署
 
 1. 在本目录的 `.env` 中设置 `MANAGEMENT_KEY`、`KEEPER_LOGIN_PASSWORD`、`OMCPA_MASTER_KEY` 和 `QUOTA_BRIDGE_TOKEN`，使用不同的高强度随机值。`.env` 被 Git 忽略；不要提交密钥。
-2. 使用 ~/.dotfiles/pwsh 中的 `docker-pull-mirror` 函数拉取 `eceasy/cli-proxy-api` 和 `ghcr.io/willxup/cpa-usage-keeper:latest`。在本目录执行 `task init` 和 `task up`。`task init` 替换 `config.yaml` 中的 `${变量名}` 并将结果复制到远程 Docker Engine；替换值按 YAML 字符串编码，生成的临时文件会被删除。
+2. 使用 ~/.dotfiles/pwsh 中的 `docker-pull-mirror` 函数拉取 `eceasy/cli-proxy-api` 和 `wiziscool/oh-my-cpa`。在本目录执行 `task init` 和 `task up`。`task init` 替换 `config.yaml` 中的 `${变量名}` 并将结果复制到远程 Docker Engine；替换值按 YAML 字符串编码，生成的临时文件会被删除。
 3. 在管理页面配置客户端 API 密钥、上游模型和认证密钥。初始状态没有客户端 API 密钥，API 请求无需认证；配置密钥后才会启用客户端认证。执行 `task codex-login`，按照提示完成 Codex Device Flow 授权。Codex CLI 使用 `http://cli-proxy-api.docker:8317/v1`；Claude Code 将 `ANTHROPIC_BASE_URL` 设为 `http://cli-proxy-api.docker:8317`、`ANTHROPIC_AUTH_TOKEN` 设为客户端 API 密钥、`ANTHROPIC_MODEL` 设为配置的模型名。
 
 MBP 的 Codex 在 `~/.codex/config.toml` 中使用以下 provider 配置，并使用客户端 API 密钥认证：
@@ -25,7 +25,7 @@ supports_websockets = true
 
 Caddy 到服务之间使用内网 HTTP；Caddy 的域名有公网 IPv6 DNS 记录，是否可从公网访问取决于防火墙设置。
 
-用量统计面板位于 https://cpa-usage-keeper.home.kokomi.site，使用 `.env` 中的 `KEEPER_LOGIN_PASSWORD` 登录。历史记录和备份存储在外部卷 `cpa-usage-keeper-data` 中，包含敏感数据，应安全备份。
+Oh My CPA 独占 CPA 用量队列。Keeper 已停用，保留 legacy profile 和外部数据卷。不要与 OMC 同时启动，否则双方会争抢积压。详见[用量对账与补录](reconciler/README.md)。
 
 ## T3 Code 配额桥接
 

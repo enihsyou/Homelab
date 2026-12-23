@@ -1,5 +1,6 @@
 """Read-only comparison of CPA executions. Prometheus scrapes cached results."""
 
+import os
 import sqlite3
 import threading
 import time
@@ -11,18 +12,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 TZ = timezone(timedelta(hours=8))
 INTERVAL = 600
 GRACE = 120
-FIELDS = "request_id,model,auth_index,failed,total_tokens,latency_ms"
-KEEPER = "/keeper/app.db"
+FIELDS = "model,auth_index,failed,total_tokens,latency_ms"
+STATS = "/stats/usage.db"
 OMC = "/omc/oh-my-cpa.db"
 
 
 def millis(value):
     t = datetime.fromisoformat(value)
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=TZ)
     return int(t.timestamp()) * 1000 + t.microsecond // 1000
 
 
 def iso(ms):
-    return datetime.fromtimestamp(ms / 1000, TZ).isoformat(timespec="seconds")
+    return datetime.fromtimestamp(ms / 1000, TZ).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
 
 
 def reader(path):
@@ -31,71 +34,45 @@ def reader(path):
     return db
 
 
-def batches(keeper, omc, end, days=89):
-    # Stay inside Keeper's 90-day hot table. Bound memory to one day of traffic.
+def batches(stats, omc, end, since):
+    # Stats stores Shanghai wall time. Leave one day inside its 30-day retention.
     day = 86_400_000
-    end = end // 1000 * 1000
-    start = end - days * day
+    start = max(since, end - 29 * day)
     while start < end:
         stop = min(start + day, end)
-        # Bounds are whole seconds in Keeper local time, including fractional timestamps.
-        rows = keeper.execute(
-            f"select timestamp,{FIELDS} from usage_events where timestamp>=? and timestamp<?",
+        rows = stats.execute(
+            f"select requested_at,{FIELDS} from usage_records where requested_at>=? and requested_at<?",
             (iso(start), iso(stop)),
         )
         left = Counter((millis(ts), *rest) for ts, *rest in rows)
-        right = Counter(
-            omc.execute(
-                f"select timestamp_ms,{FIELDS} from usage_events "
-                "where instance_id='default' and timestamp_ms>=? and timestamp_ms<?",
-                (start, stop),
-            )
-        )
+        right = Counter(omc.execute(
+            f"select timestamp_ms,{FIELDS} from usage_events "
+            "where instance_id='default' and timestamp_ms>=? and timestamp_ms<?",
+            (start, stop),
+        ))
         yield left, right
         start = stop
 
 
-def pipeline(keeper, omc, end):
-    queries = {
-        "keeper": (
-            keeper,
-            "redis_usage_inboxes",
-            "popped_at",
-            iso(end),
-            (
-                "select min(last_aggregated_usage_event_id) from usage_aggregation_checkpoints "
-                "where name in ('overview','latency','activity') having count(*)=3"
-            ),
-            "created_at",
-        ),
-        "oh-my-cpa": (
-            omc,
-            "usage_inboxes",
-            "popped_at",
-            end,
-            "select last_usage_event_id from usage_aggregation_checkpoints where name='facts'",
-            "created_at_ms",
-        ),
-    }
-    for service, (db, table, popped, cutoff, checkpoint, created) in queries.items():
-        backlog = db.execute(
-            f"select count(*) from {table} where status!='processed' and {popped}<?",
-            (cutoff,),
-        ).fetchone()[0]
-        lag = db.execute(
-            f"select count(*) from usage_events where id>coalesce(({checkpoint}),0) and {created}<?",
-            (cutoff,),
-        ).fetchone()[0]
-        yield f'inbox_unprocessed{{service="{service}"}}', backlog
-        yield f'unaggregated{{service="{service}"}}', lag
+def pipeline(omc, end):
+    backlog = omc.execute(
+        "select count(*) from usage_inboxes where instance_id='default' and status!='processed' and popped_at<?",
+        (end,),
+    ).fetchone()[0]
+    lag = omc.execute(
+        "select count(*) from usage_events where instance_id='default' and created_at_ms<? "
+        "and id>coalesce((select last_usage_event_id from usage_aggregation_checkpoints where name='facts'),0)",
+        (end,),
+    ).fetchone()[0]
+    return {'inbox_unprocessed{service="oh-my-cpa"}': backlog, 'unaggregated{service="oh-my-cpa"}': lag}
 
 
-def compare(keeper, omc, end, previous, days=89):
-    gaps = {"keeper": Counter(), "oh-my-cpa": Counter()}
-    metrics = dict(pipeline(keeper, omc, end))
+def compare(stats, omc, end, previous, since):
+    gaps = {"usage-stats": Counter(), "oh-my-cpa": Counter()}
+    metrics = pipeline(omc, end)
     matched = 0
-    for left, right in batches(keeper, omc, end, days):
-        gaps["keeper"].update(right - left)
+    for left, right in batches(stats, omc, end, since):
+        gaps["usage-stats"].update(right - left)
         gaps["oh-my-cpa"].update(left - right)
         matched += (left & right).total()
     metrics["matched"] = matched
@@ -104,7 +81,7 @@ def compare(keeper, omc, end, previous, days=89):
         label = f'{{missing_from="{target}"}}'
         metrics["missing" + label] = missing.total()
         metrics["confirmed_missing" + label] = confirmed.total()
-        metrics["confirmed_tokens" + label] = sum(k[5] * n for k, n in confirmed.items())
+        metrics["confirmed_tokens" + label] = sum(k[4] * n for k, n in confirmed.items())
         metrics["oldest_missing_timestamp_seconds" + label] = min(
             (k[0] // 1000 for k in missing), default=0
         )
@@ -142,8 +119,8 @@ def monitor():
         started = time.monotonic()
         try:
             end = (int(time.time()) - GRACE) * 1000
-            with closing(reader(KEEPER)) as keeper, closing(reader(OMC)) as omc:
-                previous, metrics = compare(keeper, omc, end, previous)
+            with closing(reader(STATS)) as stats, closing(reader(OMC)) as omc:
+                previous, metrics = compare(stats, omc, end, previous, millis(os.environ["STATS_SINCE"]))
             metrics.update(success=1, last_success_timestamp_seconds=int(time.time()))
             print(
                 "matched",
