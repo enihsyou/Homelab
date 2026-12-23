@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
@@ -12,6 +13,8 @@ import (
 
 type envelope struct {
 	Raw               string
+	Validate          bool
+	Total             int64
 	Ciphertext, Nonce []byte
 	Hash              string
 }
@@ -33,6 +36,12 @@ func main() {
 			}
 			batch[i] = envelope{Raw: string(raw)}
 		} else {
+			if p.Validate {
+				event, err := usage.DecodeEventWithFingerprinter(p.Raw, "default", time.Time{}, key)
+				if err != nil || event.TotalTokens != p.Total || event.TimestampMS <= 0 {
+					panic("invalid reconstructed event")
+				}
+			}
 			ct, nonce, err := key.Encrypt([]byte(p.Raw))
 			if err != nil {
 				panic("cannot seal inbox")

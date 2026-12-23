@@ -16,7 +16,7 @@ tasks:
     cmds:
       - task: root:pull-image
         vars:
-          IMAGES: eceasy/cli-proxy-api ghcr.io/willxup/cpa-usage-keeper wiziscool/oh-my-cpa
+          IMAGES: eceasy/cli-proxy-api wiziscool/oh-my-cpa
       - docker compose up -d --pull never
 
   init:
@@ -28,6 +28,7 @@ tasks:
       - docker volume create cli-proxy-api-auth
       - docker volume create cli-proxy-api-plugins
       - docker volume create cpa-usage-stats-data
+      - docker run --rm --network none -v cpa-usage-stats-data:/stats --entrypoint sh eceasy/cli-proxy-api -ec 'chgrp 10001 /stats && chmod 0710 /stats'
       - docker volume create cpa-usage-keeper-data
       - docker compose create --pull never
       - uv run --no-project python install-config.py
