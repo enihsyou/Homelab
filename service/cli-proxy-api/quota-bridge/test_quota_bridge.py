@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -44,6 +45,22 @@ def http_request(url, token=None, accept="application/json"):
 def http_json(url, token=None):
     status, _, raw = http_request(url, token)
     return status, json.loads(raw.decode("utf-8"))
+
+
+def http_put_raw(url, raw, token=None):
+    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, data=raw, headers=headers, method="PUT")
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read().decode("utf-8"))
+
+
+def http_put_json(url, payload, token=None):
+    return http_put_raw(url, json.dumps(payload).encode("utf-8"), token)
 
 
 class FakeHub:
@@ -380,8 +397,11 @@ class BridgeTestCase(unittest.TestCase):
             timeout=3,
             copilot_api_url=self.copilot.url,
         )
+        self.config_dir = tempfile.TemporaryDirectory()
+        self.config_path = os.path.join(self.config_dir.name, "config.json")
         self.service = ThreadingHTTPServer(
-            ("127.0.0.1", 0), bridge.make_handler(self.client, "t3-secret")
+            ("127.0.0.1", 0),
+            bridge.make_handler(self.client, "t3-secret", config_path=self.config_path),
         )
         self.service_thread = start_server(self.service)
         self.service_port = self.service.server_address[1]
@@ -391,6 +411,7 @@ class BridgeTestCase(unittest.TestCase):
         stop_server(self.service, self.service_thread)
         self.hub.close()
         self.copilot.close()
+        self.config_dir.cleanup()
 
     def test_quota_endpoint_returns_t3_payload_for_all_supported_providers(self):
         status, payload = http_json(f"{self.service_url}/quota", token="t3-secret")
@@ -527,6 +548,8 @@ class BridgeTestCase(unittest.TestCase):
         self.assertEqual(payload, {"error": "unauthorized"})
         status, payload = http_json(f"{self.service_url}/quota", token="wrong")
         self.assertEqual(status, 401)
+        status, payload = http_json(f"{self.service_url}/api/state")
+        self.assertEqual(status, 401)
         status, payload = http_json(f"{self.service_url}/healthz")
         self.assertEqual(status, 200)
         self.assertEqual(payload, {"ok": True})
@@ -542,6 +565,235 @@ class BridgeTestCase(unittest.TestCase):
         status, _, _ = http_request(f"{self.service_url}/nope")
         self.assertEqual(status, 404)
 
+    def test_state_defaults_list_all_bridgeable_accounts(self):
+        with mock.patch.dict(os.environ, {"QUOTA_INSTANCE_ID_MAP": ""}):
+            status, payload = http_json(f"{self.service_url}/api/state", token="t3-secret")
+        self.assertEqual(status, 200)
+        accounts = payload["accounts"]
+        self.assertEqual(
+            [a["id"] for a in accounts],
+            [
+                "ag-p1.json",
+                "MiniMax-M-Plan-CN.json",
+                "ag.json",
+                "copilot-1.json",
+            ],
+        )
+        self.assertEqual(
+            [a["enabled"] for a in accounts], [True, True, False, True]
+        )
+        by_id = {a["id"]: a for a in accounts}
+        self.assertEqual(by_id["ag.json"]["provider"], "antigravity")
+        self.assertEqual(by_id["ag.json"]["instanceId"], "antigravity")
+        self.assertEqual(by_id["ag.json"]["label"], "ag@example.com")
+        self.assertEqual(
+            [w["id"] for w in by_id["MiniMax-M-Plan-CN.json"]["windows"]],
+            ["minimax-5h", "minimax-weekly", "minimax-credits"],
+        )
+        self.assertTrue(
+            all(w["hidden"] is False for w in by_id["MiniMax-M-Plan-CN.json"]["windows"])
+        )
+        self.assertEqual(payload["config"]["instanceIdMap"], {})
+        self.assertEqual(payload["config"]["hiddenWindows"], [])
+        providers = {p["id"]: p for p in payload["providers"]}
+        self.assertEqual(
+            [p["id"] for p in payload["providers"]],
+            ["antigravity", "minimax", "copilot"],
+        )
+        self.assertEqual(
+            [w["id"] for w in providers["minimax"]["windows"]],
+            ["minimax-5h", "minimax-weekly", "minimax-credits"],
+        )
+        self.assertEqual(providers["minimax"]["instanceId"], "minimax")
+        self.assertEqual(
+            [w["id"] for w in providers["copilot"]["windows"]],
+            ["copilot-premium-interactions"],
+        )
+
+    def test_saved_config_drives_selection_order_mapping_and_windows(self):
+        payload = {
+            "version": 1,
+            "instanceIdMap": {
+                "minimax": "acpRegistry_minimax_code",
+                "copilot": "ABC Copilot",
+            },
+            "accounts": [
+                {"id": "copilot-1.json", "enabled": True},
+                {"id": "ag.json", "enabled": True},
+                {"id": "ag-p1.json", "enabled": True},
+                {"id": "MiniMax-M-Plan-CN.json", "enabled": True},
+            ],
+            "hiddenWindows": ["minimax-weekly"],
+        }
+        status, body = http_put_json(
+            f"{self.service_url}/api/config", payload, token="t3-secret"
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertTrue(os.path.exists(self.config_path))
+
+        status, quota = http_json(f"{self.service_url}/quota", token="t3-secret")
+        self.assertEqual(status, 200)
+        accounts = quota["accounts"]
+        self.assertEqual(
+            [a["id"] for a in accounts],
+            [
+                "copilot-1.json",
+                "ag.json",
+                "ag-p1.json",
+                "MiniMax-M-Plan-CN.json",
+            ],
+        )
+        self.assertEqual(
+            [a["providerInstanceId"] for a in accounts],
+            ["ABC Copilot", "antigravity", "antigravity", "acpRegistry_minimax_code"],
+        )
+        self.assertEqual(
+            [w["id"] for w in accounts[3]["windows"]],
+            ["minimax-5h", "minimax-credits"],
+        )
+
+        status, state = http_json(f"{self.service_url}/api/state", token="t3-secret")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            [a["id"] for a in state["accounts"]],
+            [
+                "copilot-1.json",
+                "ag.json",
+                "ag-p1.json",
+                "MiniMax-M-Plan-CN.json",
+            ],
+        )
+        self.assertTrue(all(a["enabled"] for a in state["accounts"]))
+        minimax_windows = {
+            w["id"]: w["hidden"]
+            for w in state["accounts"][3]["windows"]
+        }
+        self.assertEqual(
+            minimax_windows,
+            {"minimax-5h": False, "minimax-weekly": True, "minimax-credits": False},
+        )
+        self.assertEqual(
+            state["config"]["instanceIdMap"],
+            {"minimax": "acpRegistry_minimax_code", "copilot": "ABC Copilot"},
+        )
+        self.assertEqual(state["config"]["hiddenWindows"], ["minimax-weekly"])
+
+        fresh_service = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            bridge.make_handler(self.client, "t3-secret", config_path=self.config_path),
+        )
+        fresh_thread = start_server(fresh_service)
+        try:
+            fresh_url = f"http://127.0.0.1:{fresh_service.server_address[1]}"
+            status, restarted = http_json(f"{fresh_url}/quota", token="t3-secret")
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                [a["id"] for a in restarted["accounts"]],
+                [a["id"] for a in accounts],
+            )
+            self.assertEqual(
+                [a["providerInstanceId"] for a in restarted["accounts"]],
+                [a["providerInstanceId"] for a in accounts],
+            )
+            self.assertEqual(
+                [w["id"] for w in restarted["accounts"][3]["windows"]],
+                ["minimax-5h", "minimax-credits"],
+            )
+        finally:
+            stop_server(fresh_service, fresh_thread)
+
+    def test_disabled_accounts_are_not_fetched(self):
+        payload = {
+            "accounts": [
+                {"id": "ag.json", "enabled": False},
+                {"id": "ag-p1.json", "enabled": False},
+                {"id": "MiniMax-M-Plan-CN.json", "enabled": True},
+                {"id": "copilot-1.json", "enabled": False},
+            ],
+            "instanceIdMap": {},
+            "hiddenWindows": [],
+        }
+        status, _ = http_put_json(
+            f"{self.service_url}/api/config", payload, token="t3-secret"
+        )
+        self.assertEqual(status, 200)
+        hub_before = len(self.hub.requests)
+        copilot_before = len(self.copilot.requests)
+        status, quota = http_json(f"{self.service_url}/quota", token="t3-secret")
+        self.assertEqual(status, 200)
+        self.assertEqual([a["id"] for a in quota["accounts"]], ["MiniMax-M-Plan-CN.json"])
+        new_requests = self.hub.requests[hub_before:]
+        self.assertEqual(
+            [r["path"] for r in new_requests if r["path"] == "/v0/management/api-call"],
+            [],
+        )
+        self.assertEqual(
+            [
+                r["path"]
+                for r in new_requests
+                if "auth-files/download" in r["path"]
+            ],
+            [],
+        )
+        self.assertEqual(
+            [r["body"] for r in new_requests if r["path"] == "/v0/management/quota/fetch"],
+            [{"auth_index": "idx-mini"}],
+        )
+        self.assertEqual(len(self.copilot.requests), copilot_before)
+
+    def test_hiding_all_windows_drops_account_from_quota(self):
+        payload = {
+            "accounts": [
+                {"id": "MiniMax-M-Plan-CN.json", "enabled": True},
+                {"id": "ag-p1.json", "enabled": False},
+                {"id": "copilot-1.json", "enabled": False},
+            ],
+            "instanceIdMap": {},
+            "hiddenWindows": ["minimax-5h", "minimax-weekly", "minimax-credits"],
+        }
+        status, _ = http_put_json(
+            f"{self.service_url}/api/config", payload, token="t3-secret"
+        )
+        self.assertEqual(status, 200)
+        status, quota = http_json(f"{self.service_url}/quota", token="t3-secret")
+        self.assertEqual(status, 200)
+        self.assertEqual(quota, {"version": 1, "accounts": []})
+
+    def test_saved_config_replaces_env_initial_mapping(self):
+        payload = {
+            "accounts": [{"id": "MiniMax-M-Plan-CN.json", "enabled": True}],
+            "instanceIdMap": {},
+            "hiddenWindows": [],
+        }
+        status, _ = http_put_json(
+            f"{self.service_url}/api/config", payload, token="t3-secret"
+        )
+        self.assertEqual(status, 200)
+        with mock.patch.dict(
+            os.environ, {"QUOTA_INSTANCE_ID_MAP": "minimax=env-should-not-win"}
+        ):
+            status, quota = http_json(f"{self.service_url}/quota", token="t3-secret")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            [a["providerInstanceId"] for a in quota["accounts"]], ["minimax"]
+        )
+
+    def test_config_validation_and_auth(self):
+        url = f"{self.service_url}/api/config"
+        valid = {"accounts": [], "instanceIdMap": {}, "hiddenWindows": []}
+        status, _ = http_put_json(url, valid)
+        self.assertEqual(status, 401)
+        status, _ = http_put_json(url, valid, token="wrong")
+        self.assertEqual(status, 401)
+        status, payload = http_put_json(url, [1, 2], token="t3-secret")
+        self.assertEqual(status, 400)
+        self.assertEqual(payload, {"error": "config must be a JSON object"})
+        status, payload = http_put_raw(url, b"{not json", token="t3-secret")
+        self.assertEqual(status, 400)
+        self.assertEqual(payload, {"error": "invalid JSON"})
+        self.assertFalse(os.path.exists(self.config_path))
+
     def test_quota_query_string_is_accepted(self):
         status, payload = http_json(f"{self.service_url}/quota?fresh=1", token="t3-secret")
         self.assertEqual(status, 200)
@@ -554,7 +806,10 @@ class BridgeTestCase(unittest.TestCase):
             timeout=3,
             copilot_api_url=self.copilot.url,
         )
-        service = ThreadingHTTPServer(("127.0.0.1", 0), bridge.make_handler(bad_client))
+        service = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            bridge.make_handler(bad_client, config_path=self.config_path),
+        )
         thread = start_server(service)
         try:
             status, payload = http_json(f"http://127.0.0.1:{service.server_address[1]}/quota")
@@ -594,6 +849,42 @@ class MappingTestCase(unittest.TestCase):
                 bridge.instance_id_overrides(),
                 {"minimax": "acpRegistry_minimax_code", "copilot": "acp_x"},
             )
+
+    def test_normalize_config_filters_invalid_entries(self):
+        config = bridge.normalize_config(
+            {
+                "version": 1,
+                "instanceIdMap": {
+                    " MiniMax ": " acp_1 ",
+                    "copilot": "copilot",
+                    "x": 3,
+                    "": "y",
+                },
+                "accounts": [
+                    {"id": "a.json", "enabled": True},
+                    {"id": "a.json", "enabled": False},
+                    {"id": "b.json", "enabled": "yes"},
+                    {"id": "  ", "enabled": True},
+                    "bad",
+                ],
+                "hiddenWindows": [
+                    " minimax-weekly ",
+                    "minimax-weekly",
+                    5,
+                    "",
+                ],
+            }
+        )
+        self.assertEqual(config["instanceIdMap"], {"minimax": "acp_1"})
+        self.assertEqual(
+            config["accounts"],
+            [
+                {"id": "a.json", "enabled": True},
+                {"id": "b.json", "enabled": False},
+            ],
+        )
+        self.assertEqual(config["hiddenWindows"], ["minimax-weekly"])
+        self.assertEqual(bridge.normalize_config(None)["accounts"], [])
 
     def test_account_priority_parsing(self):
         self.assertEqual(bridge.account_priority({}), 0)

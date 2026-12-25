@@ -86,7 +86,10 @@ services:
       CPA_MANAGEMENT_KEY: ${MANAGEMENT_KEY:?Set MANAGEMENT_KEY in .env}
       QUOTA_HTTP_TOKEN: ${QUOTA_BRIDGE_TOKEN:?Set QUOTA_BRIDGE_TOKEN in .env}
       QUOTA_INSTANCE_ID_MAP: ${QUOTA_INSTANCE_ID_MAP:-}
+      QUOTA_CONFIG_PATH: /data/config.json
     networks: [docker]
+    volumes:
+      - cpa-quota-bridge-data:/data
 
 networks:
   metrics:
@@ -111,4 +114,7 @@ volumes:
     external: true
   oh-my-cpa-data:
     name: oh-my-cpa-data
+    external: true
+  cpa-quota-bridge-data:
+    name: cpa-quota-bridge-data
     external: true

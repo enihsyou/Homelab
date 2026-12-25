@@ -34,6 +34,7 @@
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body {
     margin: 0;
     font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -41,6 +42,7 @@
     color: var(--text);
     line-height: 1.5;
   }
+  body.dragging { user-select: none; cursor: grabbing; }
   main { max-width: 860px; margin: 0 auto; padding: 28px 18px 48px; }
   header {
     display: flex;
@@ -52,7 +54,7 @@
   }
   h1 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: .01em; }
   .sub { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
-  .actions { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+  .actions { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; flex-wrap: wrap; }
   button {
     border: 1px solid var(--border);
     background: var(--card);
@@ -65,45 +67,171 @@
   }
   button:hover { border-color: var(--accent); }
   button:disabled { opacity: .55; cursor: default; }
-  .provider { margin-bottom: 26px; }
-  .provider h2 {
-    margin: 0 0 10px;
-    font-size: 15px;
+  .save-status { transition: color .2s ease, opacity .2s ease; }
+  .save-status.ok { color: var(--good); }
+  .save-status.bad { color: var(--bad); }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+    margin-bottom: 26px;
+    display: grid;
+    gap: 18px;
+  }
+  .panel-block h2, .accounts-section h2 {
+    margin: 0 0 4px;
+    font-size: 14px;
     font-weight: 650;
     display: flex;
     align-items: center;
     gap: 8px;
   }
-  .count { color: var(--muted); font-weight: 400; font-size: 12px; }
-  .accounts { display: grid; gap: 12px; }
+  .hint { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
+  .panel-block .hint { margin-bottom: 10px; }
+  .mapping-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 8px 16px; }
+  .mapping-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+  .mapping-row .arrow { color: var(--muted); }
+  .mapping-row input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 9px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    transition: border-color .18s ease, box-shadow .18s ease;
+  }
+  .mapping-row input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, .16);
+  }
+  .window-settings { display: grid; gap: 8px; }
+  .window-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--track);
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: .01em;
+    white-space: nowrap;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    transition: background-color .2s ease, border-color .2s ease, color .2s ease, opacity .2s ease, transform .12s ease;
+  }
+  .chip:active { transform: scale(.96); }
+  .chip .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: transparent;
+    border: 1px solid var(--border);
+    transition: background-color .2s ease, border-color .2s ease, transform .2s ease;
+  }
+  .chip[aria-pressed="true"] .dot { background: var(--accent); border-color: var(--accent); transform: scale(1.08); }
+  .chip[aria-pressed="false"] { color: var(--muted); opacity: .72; }
+  .section-head { margin-bottom: 12px; }
+  .section-head .count { color: var(--muted); font-weight: 400; font-size: 12px; }
+  .section-head .hint { margin: 2px 0 0; }
+  .accounts { display: grid; gap: 12px; position: relative; }
   .account {
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 14px 16px;
+    transition: background-color .22s ease, border-color .22s ease, box-shadow .22s ease;
   }
-  .account h3 {
-    margin: 0 0 10px;
-    font-size: 14px;
-    font-weight: 600;
-    word-break: break-word;
+  .account.off { background: var(--bg); }
+  .account.dragging-source { visibility: hidden; }
+  .account.ghost {
+    position: fixed;
+    z-index: 1000;
+    margin: 0;
+    pointer-events: none;
+    box-shadow: 0 14px 34px rgba(15, 23, 42, .24), 0 0 0 1px var(--accent);
+    will-change: transform;
   }
-  .window { margin-top: 12px; }
-  .window-head {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    font-size: 13px;
-    margin-bottom: 6px;
+  .account.ghost .grip { visibility: hidden; }
+  .account-top { display: flex; align-items: flex-start; gap: 10px; }
+  .grip {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    padding: 2px;
+    margin: -2px 0 0 -4px;
+    border-radius: 6px;
+    cursor: grab;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+    transition: color .18s ease, background-color .18s ease;
   }
-  .window-label { color: var(--text); }
-  .window-value { color: var(--muted); white-space: nowrap; }
-  .track {
-    height: 8px;
+  .grip:hover { color: var(--text); background: var(--track); }
+  .grip:active { cursor: grabbing; }
+  .grip svg { fill: currentColor; display: block; }
+  .account-title { min-width: 0; flex: 1; display: grid; gap: 4px; }
+  .account-name { font-size: 14px; font-weight: 600; word-break: break-word; transition: color .22s ease; }
+  .account.off .account-name { color: var(--muted); }
+  .account-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  .mapped { color: var(--accent); }
+  .switch { position: relative; display: inline-flex; width: 40px; height: 22px; flex: none; cursor: pointer; margin-top: 1px; }
+  .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  .switch .slider {
+    position: absolute;
+    inset: 0;
     border-radius: 999px;
     background: var(--track);
-    overflow: hidden;
+    border: 1px solid var(--border);
+    transition: background-color .22s ease, border-color .22s ease, box-shadow .22s ease;
   }
+  .switch .slider::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .28);
+    transition: transform .22s cubic-bezier(.2, .9, .3, 1.2), background-color .22s ease;
+  }
+  .switch input:checked + .slider { background: var(--accent); border-color: var(--accent); }
+  .switch input:checked + .slider::after { transform: translateX(18px); }
+  .switch input:focus-visible + .slider { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .windows { transition: opacity .22s ease, filter .22s ease; }
+  .account.off .windows { opacity: .35; filter: grayscale(.75); }
+  .window {
+    margin-top: 12px;
+    max-height: 160px;
+    opacity: 1;
+    overflow: hidden;
+    transition: max-height .28s ease, opacity .2s ease, margin-top .28s ease;
+  }
+  .window.window-hidden { max-height: 0; opacity: 0; margin-top: 0; pointer-events: none; }
+  .window-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; margin-bottom: 6px; }
+  .window-label { color: var(--text); }
+  .window-value { color: var(--muted); white-space: nowrap; }
+  .track { height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; }
   .fill { height: 100%; border-radius: inherit; transition: width .35s ease; }
   .good { background: var(--good); }
   .warn { background: var(--warn); }
@@ -140,6 +268,7 @@
       <p class="sub">Antigravity、MiniMax、Copilot 等 T3 Code 内置来源跳过的账号；Codex、Claude、Grok 在 T3 中直接显示。</p>
     </div>
     <div class="actions">
+      <span id="save-status" class="save-status"></span>
       <span id="updated"></span>
       <button id="refresh" type="button">刷新</button>
     </div>
@@ -156,16 +285,42 @@
   </section>
 
   <p id="error" class="error" hidden></p>
-  <div id="content"></div>
-  <p id="empty" class="empty" hidden>当前没有可显示的配额账号。</p>
 
-  <footer>数据来自 <code>/quota</code>，每 60 秒自动刷新。</footer>
+  <div id="app" hidden>
+    <section id="settings-panel" class="panel" hidden>
+      <div class="panel-block">
+        <h2>实例映射</h2>
+        <p class="hint">上报给 T3 Code 的 <code>providerInstanceId</code>，留空则使用 Provider 原名。</p>
+        <div id="mapping-list" class="mapping-list"></div>
+      </div>
+      <div class="panel-block">
+        <h2>显示的进度条</h2>
+        <p class="hint">关闭后该窗口不会出现在面板和 T3 Code 中。</p>
+        <div id="window-settings" class="window-settings"></div>
+      </div>
+    </section>
+
+    <section class="accounts-section">
+      <div class="section-head">
+        <h2>账号 <span id="account-count" class="count"></span></h2>
+        <p class="hint">拖动左侧手柄调整顺序，开关决定是否提供给 T3 Code。</p>
+      </div>
+      <div id="accounts" class="accounts"></div>
+      <p id="empty" class="empty" hidden>当前没有可显示的账号。</p>
+    </section>
+  </div>
+
+  <footer>数据来自 <code>/api/state</code>，每 60 秒自动刷新；修改会自动保存到容器数据卷。</footer>
 </main>
 <script>
 const TOKEN_KEY = "cpa-quota-token";
-const PROVIDER_LABELS = { antigravity: "Antigravity", minimax: "MiniMax", copilot: "Copilot" };
-const PROVIDER_ORDER = { antigravity: 0, minimax: 1, copilot: 2 };
-const content = document.getElementById("content");
+const basePath = location.pathname.replace(/\/+$/, "");
+const app = document.getElementById("app");
+const accountsBox = document.getElementById("accounts");
+const mappingList = document.getElementById("mapping-list");
+const windowSettings = document.getElementById("window-settings");
+const settingsPanel = document.getElementById("settings-panel");
+const accountCount = document.getElementById("account-count");
 const gate = document.getElementById("token-gate");
 const tokenInput = document.getElementById("token");
 const tokenError = document.getElementById("token-error");
@@ -173,7 +328,17 @@ const errorBox = document.getElementById("error");
 const emptyBox = document.getElementById("empty");
 const updated = document.getElementById("updated");
 const refreshButton = document.getElementById("refresh");
+const saveStatus = document.getElementById("save-status");
+
 let loading = false;
+let dragState = null;
+let saveTimer = null;
+let saveInFlight = false;
+let saveAgain = false;
+let dirty = false;
+let changeVersion = 0;
+let config = { instanceIdMap: {}, hiddenWindows: new Set(), accounts: [] };
+const animations = new WeakMap();
 
 tokenInput.value = localStorage.getItem(TOKEN_KEY) || "";
 
@@ -216,53 +381,10 @@ function el(tag, className, text) {
   return node;
 }
 
-function render(payload) {
-  content.replaceChildren();
-  const now = Date.now();
-  const groups = new Map();
-  for (const account of payload.accounts || []) {
-    const provider = account.providerInstanceId || "other";
-    if (!groups.has(provider)) groups.set(provider, []);
-    groups.get(provider).push(account);
-  }
-  if (groups.size === 0) {
-    emptyBox.hidden = false;
-    return;
-  }
-  emptyBox.hidden = true;
-  const providers = [...groups.keys()].sort((a, b) =>
-    (PROVIDER_ORDER[a] ?? 9) - (PROVIDER_ORDER[b] ?? 9) || a.localeCompare(b)
-  );
-  for (const provider of providers) {
-    const accounts = groups.get(provider);
-    const section = el("section", "provider");
-    const heading = el("h2", "", PROVIDER_LABELS[provider] || provider);
-    heading.append(el("span", "count", accounts.length + " 个账号"));
-    section.append(heading);
-    const list = el("div", "accounts");
-    for (const account of accounts) {
-      const card = el("article", "account");
-      card.append(el("h3", "", account.label || account.id));
-      for (const window of account.windows || []) {
-        const remaining = remainingPercent(window);
-        const block = el("div", "window");
-        const head = el("div", "window-head");
-        head.append(el("span", "window-label", window.label || window.id));
-        head.append(el("span", "window-value", "剩余 " + remaining + "%"));
-        const track = el("div", "track");
-        const fill = el("div", "fill " + barClass(remaining));
-        fill.style.width = remaining + "%";
-        track.append(fill);
-        block.append(head, track);
-        const resetText = window.resetsAt ? formatReset(window.resetsAt, now) : "";
-        if (resetText) block.append(el("div", "reset", resetText));
-        card.append(block);
-      }
-      list.append(card);
-    }
-    section.append(list);
-    content.append(section);
-  }
+function windowText(label, providerLabel) {
+  const prefix = providerLabel + " · ";
+  if (label && providerLabel && label.startsWith(prefix)) return label.slice(prefix.length);
+  return label || "";
 }
 
 function showError(message) {
@@ -272,39 +394,379 @@ function showError(message) {
 
 function showGate(show) {
   gate.hidden = !show;
-  if (show) tokenInput.focus();
+  if (show) {
+    app.hidden = true;
+    tokenInput.focus();
+  }
 }
 
-async function load() {
+function setSaveStatus(text, kind) {
+  saveStatus.textContent = text;
+  saveStatus.className = "save-status" + (kind ? " " + kind : "");
+}
+
+function updateCount() {
+  const total = config.accounts.length;
+  const enabled = config.accounts.filter((account) => account.enabled).length;
+  accountCount.textContent = "已启用 " + enabled + " / " + total;
+}
+
+function syncAccountsConfig() {
+  config.accounts = [...accountsBox.children].map((card) => {
+    const checkbox = card.querySelector(".switch input");
+    return { id: card.dataset.id, enabled: !!(checkbox && checkbox.checked) };
+  });
+}
+
+async function request(endpoint, options) {
+  const opts = options || {};
+  const token = tokenInput.value.trim();
+  const headers = Object.assign({ Accept: "application/json" }, opts.headers || {});
+  if (token) headers.Authorization = "Bearer " + token;
+  const response = await fetch(basePath + endpoint, Object.assign({ cache: "no-store" }, opts, { headers }));
+  if (response.status === 401) {
+    const error = new Error("unauthorized");
+    error.unauthorized = true;
+    throw error;
+  }
+  return response;
+}
+
+async function readError(response) {
+  let detail = "";
+  try {
+    const body = await response.json();
+    detail = body && body.error ? "：" + body.error : "";
+  } catch (_) {}
+  return new Error("HTTP " + response.status + detail);
+}
+
+function renderSettings(providers) {
+  settingsPanel.hidden = providers.length === 0;
+  mappingList.replaceChildren();
+  windowSettings.replaceChildren();
+  for (const provider of providers) {
+    const row = el("label", "mapping-row");
+    row.append(el("span", "badge", provider.label || provider.id));
+    row.append(el("span", "arrow", "→"));
+    const input = el("input", "mapping-input");
+    input.type = "text";
+    input.value = config.instanceIdMap[provider.id] || provider.id;
+    input.placeholder = provider.id;
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    input.setAttribute("aria-label", (provider.label || provider.id) + " 实例映射");
+    input.addEventListener("input", () => {
+      const value = input.value.trim();
+      if (!value || value === provider.id) delete config.instanceIdMap[provider.id];
+      else config.instanceIdMap[provider.id] = value;
+      scheduleSave(500);
+    });
+    row.append(input);
+    mappingList.append(row);
+
+    const group = el("div", "window-group");
+    group.append(el("span", "badge", provider.label || provider.id));
+    const chips = el("div", "chips");
+    for (const win of provider.windows || []) {
+      const chip = el("button", "chip");
+      chip.type = "button";
+      chip.dataset.windowId = win.id;
+      chip.setAttribute("aria-pressed", String(!config.hiddenWindows.has(win.id)));
+      chip.title = win.label || win.id;
+      chip.append(el("span", "dot"));
+      chip.append(el("span", "", windowText(win.label, provider.label)));
+      chip.addEventListener("click", () => toggleWindow(win.id, chip));
+      chips.append(chip);
+    }
+    group.append(chips);
+    windowSettings.append(group);
+  }
+}
+
+function toggleWindow(windowId, chip) {
+  const hide = !config.hiddenWindows.has(windowId);
+  if (hide) config.hiddenWindows.add(windowId);
+  else config.hiddenWindows.delete(windowId);
+  chip.setAttribute("aria-pressed", String(!hide));
+  for (const node of accountsBox.querySelectorAll(".window")) {
+    if (node.dataset.windowId === windowId) node.classList.toggle("window-hidden", hide);
+  }
+  scheduleSave(120);
+}
+
+function renderAccounts(accounts) {
+  accountsBox.replaceChildren();
+  emptyBox.hidden = accounts.length > 0;
+  if (!accounts.length) return;
+  const now = Date.now();
+  for (const account of accounts) {
+    accountsBox.append(buildAccountCard(account, now));
+  }
+}
+
+function buildAccountCard(account, now) {
+  const card = el("article", "account");
+  card.dataset.id = account.id;
+  card.classList.toggle("off", !account.enabled);
+
+  const top = el("div", "account-top");
+  const grip = el("button", "grip");
+  grip.type = "button";
+  grip.title = "拖动排序";
+  grip.setAttribute("aria-label", "拖动排序 " + (account.label || account.id));
+  grip.innerHTML = '<svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><circle cx="2.5" cy="3" r="1.3"/><circle cx="7.5" cy="3" r="1.3"/><circle cx="2.5" cy="8" r="1.3"/><circle cx="7.5" cy="8" r="1.3"/><circle cx="2.5" cy="13" r="1.3"/><circle cx="7.5" cy="13" r="1.3"/></svg>';
+  grip.addEventListener("pointerdown", (event) => startDrag(event, card, grip));
+  top.append(grip);
+
+  const title = el("div", "account-title");
+  title.append(el("div", "account-name", account.label || account.id));
+  const meta = el("div", "account-meta");
+  meta.append(el("span", "badge", account.providerLabel || account.provider || "unknown"));
+  meta.append(el("code", "", account.id));
+  if (account.instanceId && account.instanceId !== account.provider) {
+    meta.append(el("span", "mapped", "→ " + account.instanceId));
+  }
+  title.append(meta);
+  top.append(title);
+
+  const switchLabel = el("label", "switch");
+  switchLabel.title = "提供给 T3 Code";
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.checked = !!account.enabled;
+  checkbox.setAttribute("aria-label", "启用 " + (account.label || account.id));
+  switchLabel.append(checkbox, el("span", "slider"));
+  checkbox.addEventListener("change", () => {
+    card.classList.toggle("off", !checkbox.checked);
+    account.enabled = checkbox.checked;
+    syncAccountsConfig();
+    updateCount();
+    scheduleSave(120);
+  });
+  top.append(switchLabel);
+  card.append(top);
+
+  const windowsWrap = el("div", "windows");
+  for (const win of account.windows || []) {
+    const block = el("div", "window" + (win.hidden ? " window-hidden" : ""));
+    block.dataset.windowId = win.id;
+    const head = el("div", "window-head");
+    head.append(el("span", "window-label", win.label || win.id));
+    const remaining = remainingPercent(win);
+    head.append(el("span", "window-value", "剩余 " + remaining + "%"));
+    const track = el("div", "track");
+    const fill = el("div", "fill " + barClass(remaining));
+    fill.style.width = remaining + "%";
+    track.append(fill);
+    block.append(head, track);
+    const resetText = win.resetsAt ? formatReset(win.resetsAt, now) : "";
+    if (resetText) block.append(el("div", "reset", resetText));
+    windowsWrap.append(block);
+  }
+  card.append(windowsWrap);
+  return card;
+}
+
+function renderState(data) {
+  const serverConfig = data.config || {};
+  config = {
+    instanceIdMap: Object.assign({}, serverConfig.instanceIdMap || {}),
+    hiddenWindows: new Set(serverConfig.hiddenWindows || []),
+    accounts: (data.accounts || []).map((account) => ({
+      id: account.id,
+      enabled: !!account.enabled
+    }))
+  };
+  renderSettings(data.providers || []);
+  renderAccounts(data.accounts || []);
+  updateCount();
+}
+
+function scheduleSave(delay) {
+  dirty = true;
+  changeVersion += 1;
+  setSaveStatus("待保存", "");
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    saveNow();
+  }, delay === undefined ? 350 : delay);
+}
+
+function configPayload() {
+  syncAccountsConfig();
+  return {
+    version: 1,
+    instanceIdMap: Object.assign({}, config.instanceIdMap),
+    accounts: config.accounts,
+    hiddenWindows: [...config.hiddenWindows]
+  };
+}
+
+async function saveNow() {
+  if (saveInFlight) {
+    saveAgain = true;
+    return;
+  }
+  saveInFlight = true;
+  const version = changeVersion;
+  setSaveStatus("正在保存…", "");
+  try {
+    const response = await request("/api/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(configPayload())
+    });
+    if (!response.ok) throw await readError(response);
+    showError("");
+    if (changeVersion === version) dirty = false;
+    setSaveStatus("已保存 " + new Date().toLocaleTimeString("zh-CN", { hour12: false }), "ok");
+  } catch (err) {
+    dirty = true;
+    if (err && err.unauthorized) {
+      showGate(true);
+      setSaveStatus("未授权", "bad");
+    } else {
+      setSaveStatus("保存失败", "bad");
+      showError("保存配置失败：" + (err && err.message ? err.message : String(err)));
+    }
+  } finally {
+    saveInFlight = false;
+    if (saveAgain) {
+      saveAgain = false;
+      saveNow();
+    }
+  }
+}
+
+function animateReorder(mutate, draggedCard) {
+  const before = new Map();
+  for (const card of accountsBox.children) before.set(card, card.offsetTop);
+  mutate();
+  for (const card of accountsBox.children) {
+    if (card === draggedCard) continue;
+    const delta = before.get(card) - card.offsetTop;
+    if (!delta) continue;
+    const previous = animations.get(card);
+    if (previous) previous.cancel();
+    const animation = card.animate(
+      [{ transform: "translateY(" + delta + "px)" }, { transform: "translateY(0)" }],
+      { duration: 200, easing: "cubic-bezier(.2, .75, .25, 1)" }
+    );
+    animations.set(card, animation);
+  }
+}
+
+function startDrag(event, card, grip) {
+  if (dragState) return;
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  event.preventDefault();
+  try { grip.setPointerCapture(event.pointerId); } catch (_) {}
+  const rect = card.getBoundingClientRect();
+  const ghost = card.cloneNode(true);
+  ghost.classList.add("ghost");
+  ghost.classList.remove("dragging-source");
+  ghost.style.width = rect.width + "px";
+  ghost.style.left = rect.left + "px";
+  ghost.style.top = rect.top + "px";
+  const originalInputs = card.querySelectorAll("input");
+  ghost.querySelectorAll("input").forEach((input, index) => {
+    input.disabled = true;
+    if (originalInputs[index]) input.checked = originalInputs[index].checked;
+  });
+  document.body.append(ghost);
+  card.classList.add("dragging-source");
+  document.body.classList.add("dragging");
+  dragState = {
+    card, ghost, grip,
+    pointerId: event.pointerId,
+    startY: event.clientY,
+    startTop: rect.top,
+    height: rect.height,
+    changed: false
+  };
+  window.addEventListener("pointermove", onDragMove);
+  window.addEventListener("pointerup", onDragEnd);
+  window.addEventListener("pointercancel", onDragEnd);
+}
+
+function onDragMove(event) {
+  const state = dragState;
+  if (!state || event.pointerId !== state.pointerId) return;
+  event.preventDefault();
+  const boxRect = accountsBox.getBoundingClientRect();
+  let ghostTop = state.startTop + (event.clientY - state.startY);
+  const minTop = boxRect.top - 8;
+  const maxTop = boxRect.bottom - state.height + 8;
+  if (maxTop >= minTop) ghostTop = Math.max(minTop, Math.min(maxTop, ghostTop));
+  state.ghost.style.transform = "translate3d(0, " + (ghostTop - state.startTop) + "px, 0)";
+  const center = ghostTop + state.height / 2;
+  const others = [...accountsBox.children].filter((node) => node !== state.card);
+  let ref = null;
+  for (const node of others) {
+    const top = boxRect.top + node.offsetTop;
+    if (center < top + node.offsetHeight / 2) {
+      ref = node;
+      break;
+    }
+  }
+  if (state.card.nextElementSibling === ref) return;
+  state.changed = true;
+  animateReorder(() => {
+    if (ref) accountsBox.insertBefore(state.card, ref);
+    else accountsBox.append(state.card);
+  }, state.card);
+}
+
+function onDragEnd(event) {
+  const state = dragState;
+  if (!state) return;
+  if (event && event.pointerId !== undefined && event.pointerId !== state.pointerId) return;
+  window.removeEventListener("pointermove", onDragMove);
+  window.removeEventListener("pointerup", onDragEnd);
+  window.removeEventListener("pointercancel", onDragEnd);
+  state.ghost.remove();
+  state.card.classList.remove("dragging-source");
+  document.body.classList.remove("dragging");
+  dragState = null;
+  try { state.grip.releasePointerCapture(state.pointerId); } catch (_) {}
+  if (state.changed) {
+    syncAccountsConfig();
+    scheduleSave(100);
+  }
+}
+
+function isInteracting() {
+  if (dragState || dirty || saveInFlight || saveTimer) return true;
+  const active = document.activeElement;
+  return !!(active && active.classList && active.classList.contains("mapping-input"));
+}
+
+async function load(options) {
+  const opts = options || {};
   if (loading) return;
+  if (opts.auto && isInteracting()) return;
   loading = true;
   refreshButton.disabled = true;
-  showError("");
   try {
-    const token = tokenInput.value.trim();
-    const headers = { Accept: "application/json" };
-    if (token) headers.Authorization = "Bearer " + token;
-    const basePath = location.pathname.replace(/\/+$/, "");
-    const response = await fetch(basePath + "/quota", { headers, cache: "no-store" });
-    if (response.status === 401) {
-      showGate(true);
-      content.replaceChildren();
-      emptyBox.hidden = true;
-      return;
-    }
-    if (!response.ok) {
-      let detail = "";
-      try {
-        const body = await response.json();
-        detail = body && body.error ? ": " + body.error : "";
-      } catch (_) {}
-      throw new Error("HTTP " + response.status + detail);
-    }
-    const payload = await response.json();
+    const response = await request("/api/state");
+    if (!response.ok) throw await readError(response);
+    const data = await response.json();
     showGate(false);
-    render(payload);
+    app.hidden = false;
+    showError("");
+    renderState(data);
     updated.textContent = "更新于 " + new Date().toLocaleTimeString("zh-CN", { hour12: false });
   } catch (err) {
+    if (err && err.unauthorized) {
+      showGate(true);
+      if (tokenInput.value.trim()) {
+        tokenError.textContent = "令牌无效，请重试。";
+        tokenError.hidden = false;
+      }
+      return;
+    }
     showError("读取配额失败：" + (err && err.message ? err.message : String(err)));
   } finally {
     loading = false;
@@ -325,9 +787,18 @@ document.getElementById("token-form").addEventListener("submit", (event) => {
   load();
 });
 
-refreshButton.addEventListener("click", () => load());
+refreshButton.addEventListener("click", () => {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    saveNow().finally(() => load());
+  } else {
+    load();
+  }
+});
+
 load();
-setInterval(() => load(), 60000);
+setInterval(() => load({ auto: true }), 60000);
 </script>
 </body>
 </html>

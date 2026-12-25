@@ -29,7 +29,7 @@ Oh My CPA 独占 CPA 用量队列。Keeper 已停用，保留 legacy profile 和
 
 ## T3 Code 配额桥接
 
-`cpa-quota-bridge` 通过管理接口读取 T3 Code 内置来源跳过的账号（Antigravity、MiniMax 等插件配额、Copilot），以 T3 的 HTTP quota source 格式提供：https://cli-proxy-api.home.kokomi.site/quota-bridge/quota，请求需带 `.env` 中的 `QUOTA_BRIDGE_TOKEN` 作为 Bearer token。网页面板位于 https://cli-proxy-api.home.kokomi.site/quota-bridge/，在页面输入同一令牌即可查看进度条和各窗口重置时间。Codex、Claude、Grok 仍由 T3 的 CLIProxyAPI 来源原生显示，桥接不重复提供。
+`cpa-quota-bridge` 通过管理接口读取 T3 Code 内置来源跳过的账号（Antigravity、MiniMax 等插件配额、Copilot），以 T3 的 HTTP quota source 格式提供：https://cli-proxy-api.home.kokomi.site/quota-bridge/quota，请求需带 `.env` 中的 `QUOTA_BRIDGE_TOKEN` 作为 Bearer token。网页面板位于 https://cli-proxy-api.home.kokomi.site/quota-bridge/，在页面输入同一令牌即可查看进度条和各窗口重置时间；也可以拖拽调整账号顺序、开关要展示的账号和窗口、修改 Provider 到 T3 实例 id 的映射，配置自动保存在外部卷 `cpa-quota-bridge-data` 中，容器重启和重建后仍然生效。`QUOTA_INSTANCE_ID_MAP` 作为初始映射，页面保存过配置后以页面配置为准。Codex、Claude、Grok 仍由 T3 的 CLIProxyAPI 来源原生显示，桥接不重复提供。
 
 首次部署或修改脚本后在 `service/cli-proxy-api` 目录执行：
 

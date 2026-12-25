@@ -21,6 +21,7 @@ import os
 import platform
 import re
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -39,6 +40,8 @@ QUOTA_HOSTS = (
 QUOTA_PATH = "/v1internal:retrieveUserQuotaSummary"
 COPILOT_USER_AGENT = "copilot/1.0.117 (win32 v24.22.3) term/unknown"
 COPILOT_EDITOR_VERSION = "copilot-cli/1.0.117"
+DEFAULT_CONFIG_PATH = "/data/config.json"
+MAX_CONFIG_BODY = 256 * 1024
 
 # T3 Code's own CLIProxyAPI reader already turns these into native provider pools.
 NATIVE_HUB_PROVIDERS = frozenset({"codex", "claude", "xai"})
@@ -506,6 +509,83 @@ def instance_id_overrides() -> dict[str, str]:
     return overrides
 
 
+def normalize_config(payload: Any) -> dict[str, Any]:
+    config: dict[str, Any] = {
+        "version": 1,
+        "instanceIdMap": {},
+        "accounts": [],
+        "hiddenWindows": [],
+    }
+    if not isinstance(payload, dict):
+        return config
+    raw_map = payload.get("instanceIdMap")
+    if isinstance(raw_map, dict):
+        for key, value in raw_map.items():
+            provider = str(key).strip().lower()
+            instance_id = value.strip() if isinstance(value, str) else ""
+            if provider and instance_id and instance_id != provider:
+                config["instanceIdMap"][provider] = instance_id[:200]
+    raw_accounts = payload.get("accounts")
+    if isinstance(raw_accounts, list):
+        seen: set[str] = set()
+        for item in raw_accounts:
+            if not isinstance(item, dict):
+                continue
+            account_id = str(item.get("id") or "").strip()
+            if not account_id or account_id in seen:
+                continue
+            seen.add(account_id)
+            config["accounts"].append(
+                {"id": account_id, "enabled": item.get("enabled") is True}
+            )
+    raw_hidden = payload.get("hiddenWindows")
+    if isinstance(raw_hidden, list):
+        seen_windows: set[str] = set()
+        for item in raw_hidden:
+            if not isinstance(item, str):
+                continue
+            window_id = item.strip()
+            if window_id and window_id not in seen_windows:
+                seen_windows.add(window_id)
+                config["hiddenWindows"].append(window_id)
+    return config
+
+
+class ConfigStore:
+    def __init__(self, path: str | os.PathLike[str] | None = None) -> None:
+        resolved = (
+            path
+            if path is not None
+            else os.environ.get("QUOTA_CONFIG_PATH", DEFAULT_CONFIG_PATH)
+        )
+        self.path = Path(resolved)
+        self._lock = threading.Lock()
+
+    def load(self) -> dict[str, Any] | None:
+        with self._lock:
+            try:
+                raw = self.path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                return None
+            except OSError as error:
+                log(f"config read failed: {error}")
+                return None
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            log(f"config ignored: invalid JSON in {self.path}")
+            return None
+        return normalize_config(payload)
+
+    def save(self, config: dict[str, Any]) -> None:
+        body = json.dumps(config, ensure_ascii=False, indent=2) + "\n"
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.path.with_name(self.path.name + ".tmp")
+            temp.write_text(body, encoding="utf-8")
+            os.replace(temp, self.path)
+
+
 def account_label(account: dict[str, Any], *candidates: Any) -> str:
     for candidate in candidates:
         if isinstance(candidate, str) and candidate.strip():
@@ -618,7 +698,37 @@ def adapter_for(
     return None
 
 
-def collect_accounts(client: CliproxyApi) -> dict[str, Any]:
+def account_identity(account: dict[str, Any]) -> str:
+    return str(account.get("id") or account.get("name") or "").strip()
+
+
+def legacy_account_sort_key(account: dict[str, Any]) -> tuple[int, str, str]:
+    return (
+        -account_priority(account),
+        str(account.get("name") or account.get("id") or "").casefold(),
+        str(account.get("id") or ""),
+    )
+
+
+def legacy_result_sort_key(
+    entry: tuple[dict[str, Any], dict[str, Any]]
+) -> tuple[int, int, str, str]:
+    account, result = entry
+    return (
+        -account_priority(account),
+        PROVIDER_ORDER.get(str(result.get("providerInstanceId") or ""), 9),
+        str(result.get("label") or "").casefold(),
+        str(result.get("id") or ""),
+    )
+
+
+def provider_label(provider: str) -> str:
+    return PROVIDER_LABELS.get(
+        provider, provider.replace("_", " ").title() or "Quota"
+    )
+
+
+def discover_bridgeable(client: CliproxyApi) -> list[tuple[dict[str, Any], Adapter]]:
     files = client.auth_files()
     plugin_providers: set[str] = set()
     try:
@@ -626,64 +736,213 @@ def collect_accounts(client: CliproxyApi) -> dict[str, Any]:
     except BridgeError as error:
         log(f"quota providers unavailable: {error}")
 
-    accounts = [
-        account
-        for account in files
-        if isinstance(account, dict) and account.get("disabled") is not True
-    ]
     jobs: list[tuple[dict[str, Any], Adapter]] = []
-    for account in accounts:
+    for account in files:
+        if not isinstance(account, dict) or account.get("disabled") is True:
+            continue
+        if not account_identity(account):
+            continue
         adapter = adapter_for(account, plugin_providers)
         if adapter is None:
             continue
         jobs.append((account, adapter))
+    jobs.sort(key=lambda item: legacy_account_sort_key(item[0]))
+    return jobs
 
-    if not jobs:
-        log("hub listed no bridgeable accounts")
-        return {"version": 1, "accounts": []}
 
-    by_provider: dict[str, list[tuple[dict[str, Any], Adapter]]] = {}
-    for account, adapter in jobs:
+def top_priority_per_provider(
+    jobs: list[tuple[dict[str, Any], Adapter]]
+) -> set[str]:
+    chosen: set[str] = set()
+    providers: set[str] = set()
+    for account, _ in jobs:
         provider = str(account.get("provider") or "").strip().lower()
-        by_provider.setdefault(provider, []).append((account, adapter))
-    jobs = [
-        min(
-            candidates,
-            key=lambda item: (
-                -account_priority(item[0]),
-                str(item[0].get("name") or item[0].get("id") or "").casefold(),
-                str(item[0].get("id") or ""),
-            ),
-        )
-        for candidates in by_provider.values()
-    ]
+        if provider in providers:
+            continue
+        providers.add(provider)
+        chosen.add(account_identity(account))
+    return chosen
 
-    entries: list[tuple[int, dict[str, Any]]] = []
+
+def read_candidates(
+    client: CliproxyApi, jobs: list[tuple[dict[str, Any], Adapter]]
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    if not jobs:
+        return []
+    entries: list[tuple[dict[str, Any], dict[str, Any]]] = []
     with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
         futures = [
             (account, pool.submit(adapter, client, account)) for account, adapter in jobs
         ]
         for account, future in futures:
             try:
-                entries.append((account_priority(account), future.result()))
+                entries.append((account, future.result()))
             except BridgeError as error:
                 name = account.get("name") or account.get("id") or "account"
                 log(f"skipping {name}: {error}")
+    return entries
+
+
+def config_overrides(saved: dict[str, Any] | None) -> dict[str, str]:
+    if saved is not None:
+        return dict(saved["instanceIdMap"])
+    return instance_id_overrides()
+
+
+def collect_accounts(
+    client: CliproxyApi, store: ConfigStore | None = None
+) -> dict[str, Any]:
+    store = store or ConfigStore()
+    saved = store.load()
+    overrides = config_overrides(saved)
+    hidden_windows = set(saved["hiddenWindows"]) if saved is not None else set()
+
+    jobs = discover_bridgeable(client)
+    if not jobs:
+        log("hub listed no bridgeable accounts")
+        return {"version": 1, "accounts": []}
+
+    order_index: dict[str, int] = {}
+    if saved is not None:
+        order_index = {
+            entry["id"]: index for index, entry in enumerate(saved["accounts"])
+        }
+        allowed = {entry["id"] for entry in saved["accounts"] if entry["enabled"]}
+        jobs = [
+            (account, adapter)
+            for account, adapter in jobs
+            if account_identity(account) in allowed
+        ]
+    else:
+        chosen = top_priority_per_provider(jobs)
+        jobs = [
+            (account, adapter)
+            for account, adapter in jobs
+            if account_identity(account) in chosen
+        ]
+
+    if not jobs:
+        log("no enabled bridgeable accounts")
+        return {"version": 1, "accounts": []}
+
+    entries = read_candidates(client, jobs)
     entries.sort(
-        key=lambda item: (
-            -item[0],
-            PROVIDER_ORDER.get(str(item[1].get("providerInstanceId")), 9),
-            str(item[1].get("label") or "").casefold(),
-            str(item[1].get("id") or ""),
+        key=lambda entry: (
+            order_index.get(str(entry[1].get("id") or ""), len(order_index)),
+            legacy_result_sort_key(entry),
         )
     )
-    results = [result for _, result in entries]
-    overrides = instance_id_overrides()
-    for result in results:
-        override = overrides.get(str(result.get("providerInstanceId") or ""))
-        if override:
-            result["providerInstanceId"] = override
-    return {"version": 1, "accounts": results}
+
+    accounts: list[dict[str, Any]] = []
+    for _, result in entries:
+        raw_provider = str(result.get("providerInstanceId") or "")
+        windows = [
+            window
+            for window in result.get("windows", [])
+            if window.get("id") not in hidden_windows
+        ]
+        if not windows:
+            continue
+        accounts.append(
+            {
+                "id": result["id"],
+                "label": result["label"],
+                "providerInstanceId": overrides.get(raw_provider, raw_provider),
+                "windows": windows,
+            }
+        )
+    return {"version": 1, "accounts": accounts}
+
+
+def build_state(
+    client: CliproxyApi, store: ConfigStore | None = None
+) -> dict[str, Any]:
+    store = store or ConfigStore()
+    saved = store.load()
+    overrides = config_overrides(saved)
+    hidden_windows = set(saved["hiddenWindows"]) if saved is not None else set()
+
+    jobs = discover_bridgeable(client)
+    default_ids = top_priority_per_provider(jobs) if saved is None else set()
+    entries = read_candidates(client, jobs)
+
+    saved_order: dict[str, int] = {}
+    saved_enabled: dict[str, bool] = {}
+    if saved is not None:
+        for index, entry in enumerate(saved["accounts"]):
+            saved_order[entry["id"]] = index
+            saved_enabled[entry["id"]] = entry["enabled"]
+
+    entries.sort(
+        key=lambda entry: (
+            saved_order.get(str(entry[1].get("id") or ""), len(saved_order)),
+            legacy_result_sort_key(entry),
+        )
+    )
+
+    accounts: list[dict[str, Any]] = []
+    provider_windows: dict[str, dict[str, dict[str, Any]]] = {}
+    for _, result in entries:
+        raw_provider = str(result.get("providerInstanceId") or "")
+        account_id = str(result.get("id") or "")
+        windows = result.get("windows", [])
+        provider_windows.setdefault(raw_provider, {})
+        for window in windows:
+            window_id = str(window.get("id") or "")
+            if window_id and window_id not in provider_windows[raw_provider]:
+                provider_windows[raw_provider][window_id] = {
+                    "id": window_id,
+                    "label": str(window.get("label") or window_id),
+                }
+        if saved is None:
+            enabled = account_id in default_ids
+        else:
+            enabled = saved_enabled.get(account_id, False)
+        state_windows: list[dict[str, Any]] = []
+        for window in windows:
+            item = {
+                "id": window["id"],
+                "kind": window["kind"],
+                "label": window["label"],
+                "usedPercent": window["usedPercent"],
+                "hidden": window["id"] in hidden_windows,
+            }
+            if "resetsAt" in window:
+                item["resetsAt"] = window["resetsAt"]
+            state_windows.append(item)
+        accounts.append(
+            {
+                "id": account_id,
+                "label": result.get("label") or account_id,
+                "provider": raw_provider,
+                "providerLabel": provider_label(raw_provider),
+                "instanceId": overrides.get(raw_provider, raw_provider),
+                "enabled": enabled,
+                "windows": state_windows,
+            }
+        )
+
+    providers = [
+        {
+            "id": raw_provider,
+            "label": provider_label(raw_provider),
+            "instanceId": overrides.get(raw_provider, raw_provider),
+            "windows": list(windows.values()),
+        }
+        for raw_provider, windows in sorted(
+            provider_windows.items(),
+            key=lambda item: (PROVIDER_ORDER.get(item[0], 9), item[0]),
+        )
+    ]
+    return {
+        "config": {
+            "version": 1,
+            "instanceIdMap": overrides,
+            "hiddenWindows": sorted(hidden_windows),
+        },
+        "providers": providers,
+        "accounts": accounts,
+    }
 
 
 def load_dashboard() -> bytes:
@@ -695,9 +954,13 @@ def load_dashboard() -> bytes:
 
 
 def make_handler(
-    client: CliproxyApi, bearer_token: str = "", dashboard_html: bytes | None = None
+    client: CliproxyApi,
+    bearer_token: str = "",
+    dashboard_html: bytes | None = None,
+    config_path: str | os.PathLike[str] | None = None,
 ):
     dashboard = load_dashboard() if dashboard_html is None else dashboard_html
+    store = ConfigStore(config_path)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "CpaQuotaBridge/2.0"
@@ -715,6 +978,25 @@ def make_handler(
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self._send(status, body, "application/json; charset=utf-8")
 
+        def _authorized(self) -> bool:
+            if not bearer_token:
+                return True
+            supplied = self.headers.get("Authorization", "")
+            return hmac.compare_digest(supplied, f"Bearer {bearer_token}")
+
+        def _read_json_body(self) -> Any:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if length <= 0 or length > MAX_CONFIG_BODY:
+                raise ValueError("invalid request body size")
+            raw = self.rfile.read(length)
+            try:
+                return json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise ValueError("invalid JSON") from error
+
         def do_GET(self) -> None:
             path = urllib.parse.urlsplit(self.path).path.rstrip("/") or "/"
             if path == "/healthz":
@@ -723,16 +1005,31 @@ def make_handler(
             if path in ("/", "/dashboard"):
                 self._send(200, dashboard, "text/html; charset=utf-8")
                 return
+            if path == "/api/state":
+                if not self._authorized():
+                    self._send_json(401, {"error": "unauthorized"})
+                    return
+                try:
+                    payload = build_state(client, store)
+                except BridgeError as error:
+                    log(f"state read failed: {error}")
+                    self._send_json(502, {"error": str(error)})
+                    return
+                except Exception as error:  # noqa: BLE001
+                    log(f"state read failed unexpectedly: {error!r}")
+                    self._send_json(500, {"error": "internal error"})
+                    return
+                log(f"state ok: {len(payload['accounts'])} account(s)")
+                self._send_json(200, payload)
+                return
             if path != "/quota":
                 self._send_json(404, {"error": "not found"})
                 return
-            if bearer_token:
-                supplied = self.headers.get("Authorization", "")
-                if not hmac.compare_digest(supplied, f"Bearer {bearer_token}"):
-                    self._send_json(401, {"error": "unauthorized"})
-                    return
+            if not self._authorized():
+                self._send_json(401, {"error": "unauthorized"})
+                return
             try:
-                payload = collect_accounts(client)
+                payload = collect_accounts(client, store)
             except BridgeError as error:
                 log(f"quota read failed: {error}")
                 self._send_json(502, {"error": str(error)})
@@ -752,6 +1049,35 @@ def make_handler(
                 + (f" [{', '.join(providers)}]" if providers else "")
             )
             self._send_json(200, payload)
+
+        def do_PUT(self) -> None:
+            path = urllib.parse.urlsplit(self.path).path.rstrip("/") or "/"
+            if path != "/api/config":
+                self._send_json(404, {"error": "not found"})
+                return
+            if not self._authorized():
+                self._send_json(401, {"error": "unauthorized"})
+                return
+            try:
+                payload = self._read_json_body()
+            except ValueError as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            if not isinstance(payload, dict):
+                self._send_json(400, {"error": "config must be a JSON object"})
+                return
+            config = normalize_config(payload)
+            try:
+                store.save(config)
+            except OSError as error:
+                log(f"config save failed: {error}")
+                self._send_json(500, {"error": "failed to save config"})
+                return
+            enabled = sum(1 for entry in config["accounts"] if entry["enabled"])
+            log(
+                f"config saved: {enabled}/{len(config['accounts'])} account(s) enabled"
+            )
+            self._send_json(200, {"ok": True, "config": config})
 
         def log_message(self, fmt: str, *args: Any) -> None:
             log(f"{self.address_string()} {fmt % args}")
