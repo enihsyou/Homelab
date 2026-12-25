@@ -479,6 +479,20 @@ def copilot_windows(payload: Any) -> list[dict[str, Any]]:
     return windows
 
 
+def account_priority(account: dict[str, Any]) -> int:
+    value = account.get("priority")
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return 0
+    return 0
+
+
 def account_label(account: dict[str, Any], *candidates: Any) -> str:
     for candidate in candidates:
         if isinstance(candidate, str) and candidate.strip():
@@ -615,23 +629,26 @@ def collect_accounts(client: CliproxyApi) -> dict[str, Any]:
         log("hub listed no bridgeable accounts")
         return {"version": 1, "accounts": []}
 
-    results: list[dict[str, Any]] = []
+    entries: list[tuple[int, dict[str, Any]]] = []
     with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
         futures = [
             (account, pool.submit(adapter, client, account)) for account, adapter in jobs
         ]
         for account, future in futures:
             try:
-                results.append(future.result())
+                entries.append((account_priority(account), future.result()))
             except BridgeError as error:
                 name = account.get("name") or account.get("id") or "account"
                 log(f"skipping {name}: {error}")
-    results.sort(
+    entries.sort(
         key=lambda item: (
-            PROVIDER_ORDER.get(str(item.get("providerInstanceId")), 9),
-            str(item.get("label") or "").casefold(),
+            -item[0],
+            PROVIDER_ORDER.get(str(item[1].get("providerInstanceId")), 9),
+            str(item[1].get("label") or "").casefold(),
+            str(item[1].get("id") or ""),
         )
     )
+    results = [result for _, result in entries]
     return {"version": 1, "accounts": results}
 
 
