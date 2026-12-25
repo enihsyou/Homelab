@@ -397,32 +397,24 @@ class BridgeTestCase(unittest.TestCase):
         accounts = payload["accounts"]
         self.assertEqual(
             [a["id"] for a in accounts],
-            ["ag-p1.json", "MiniMax-M-Plan-CN.json", "ag.json", "copilot-1.json"],
+            ["ag-p1.json", "MiniMax-M-Plan-CN.json", "copilot-1.json"],
         )
         self.assertEqual(
             [a["providerInstanceId"] for a in accounts],
-            ["antigravity", "minimax", "antigravity", "copilot"],
+            ["antigravity", "minimax", "copilot"],
         )
         ids = [a["id"] for a in accounts]
         self.assertNotIn("codex.json", ids)
+        self.assertNotIn("ag.json", ids)
         self.assertNotIn("ag-off.json", ids)
         self.assertNotIn("ag-noproj.json", ids)
         self.assertNotIn("mystery.json", ids)
 
-        by_id = {a["id"]: a for a in accounts}
-        antigravity_high = by_id["ag-p1.json"]
-        minimax = by_id["MiniMax-M-Plan-CN.json"]
-        antigravity = by_id["ag.json"]
-        copilot = by_id["copilot-1.json"]
-        self.assertEqual(antigravity_high["label"], "zz-high@example.com")
-        self.assertEqual(
-            [w["id"] for w in antigravity_high["windows"]],
-            ["3p-5h", "gemini-5h", "3p-weekly", "gemini-weekly"],
-        )
-        self.assertEqual(antigravity["label"], "ag@example.com")
+        antigravity, minimax, copilot = accounts
+        self.assertEqual(antigravity["label"], "zz-high@example.com")
         self.assertEqual(
             [w["id"] for w in antigravity["windows"]],
-            ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"],
+            ["gemini-5h", "gemini-weekly"],
         )
         ag_windows = {w["id"]: w for w in antigravity["windows"]}
         self.assertEqual(ag_windows["gemini-5h"]["label"], "Gemini · 5-hour")
@@ -430,10 +422,6 @@ class BridgeTestCase(unittest.TestCase):
         self.assertEqual(ag_windows["gemini-5h"]["kind"], "session")
         self.assertIn("resetsAt", ag_windows["gemini-5h"])
         self.assertNotIn("resetsAt", ag_windows["gemini-weekly"])
-        self.assertEqual(ag_windows["3p-5h"]["label"], "Claude & GPT (shared) · 5-hour")
-        self.assertEqual(ag_windows["3p-5h"]["usedPercent"], 75.0)
-        self.assertEqual(ag_windows["3p-weekly"]["usedPercent"], 50.0)
-        self.assertNotIn("resetsAt", ag_windows["3p-weekly"])
 
         self.assertEqual(minimax["label"], "mini@example.com")
         self.assertEqual(
@@ -486,17 +474,12 @@ class BridgeTestCase(unittest.TestCase):
             self.assertEqual(call["auth"], "Bearer hub-key")
 
         api_calls = [r for r in self.hub.requests if r["path"] == "/v0/management/api-call"]
-        self.assertEqual(len(api_calls), 4)
-        calls_by_index = {}
-        for call in api_calls:
-            calls_by_index.setdefault(call["body"]["auth_index"], []).append(call)
-        self.assertEqual(sorted(calls_by_index), ["idx-ag", "idx-ag-p1"])
-        for calls in calls_by_index.values():
-            self.assertEqual(len(calls), 2)
-            self.assertIn("daily-cloudcode-pa.googleapis.com", calls[0]["body"]["url"])
-            self.assertIn("cloudcode-pa.googleapis.com", calls[1]["body"]["url"])
+        self.assertEqual(len(api_calls), 2)
+        self.assertIn("daily-cloudcode-pa.googleapis.com", api_calls[0]["body"]["url"])
+        self.assertIn("cloudcode-pa.googleapis.com", api_calls[1]["body"]["url"])
         for call in api_calls:
             body = call["body"]
+            self.assertEqual(body["auth_index"], "idx-ag-p1")
             self.assertEqual(body["method"], "POST")
             self.assertEqual(body["data"], '{"project":"proj-123"}')
             self.assertEqual(body["header"]["Authorization"], "Bearer $TOKEN$")
@@ -544,7 +527,7 @@ class BridgeTestCase(unittest.TestCase):
     def test_quota_query_string_is_accepted(self):
         status, payload = http_json(f"{self.service_url}/quota?fresh=1", token="t3-secret")
         self.assertEqual(status, 200)
-        self.assertEqual(len(payload["accounts"]), 4)
+        self.assertEqual(len(payload["accounts"]), 3)
 
     def test_hub_auth_failure_is_reported_as_502(self):
         bad_client = bridge.CliproxyApi(
@@ -589,6 +572,21 @@ class MappingTestCase(unittest.TestCase):
         self.assertEqual(bridge.account_priority({"priority": True}), 0)
         self.assertEqual(bridge.account_priority({"priority": "high"}), 0)
 
+    def test_antigravity_windows_skip_third_party_group(self):
+        requested_at = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+        summary = {
+            "groups": [
+                {
+                    "displayName": "Claude and GPT models",
+                    "buckets": [
+                        {"bucketId": "3p-5h", "window": "5h", "remainingFraction": 1.0},
+                        {"bucketId": "3p-weekly", "window": "weekly", "remainingFraction": 0.5},
+                    ],
+                }
+            ]
+        }
+        self.assertEqual(bridge.antigravity_windows(summary, requested_at), [])
+
     def test_antigravity_snake_case_top_level_buckets_and_reset_rules(self):
         requested_at = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
         summary = {
@@ -619,7 +617,7 @@ class MappingTestCase(unittest.TestCase):
         self.assertEqual(windows["custom"]["kind"], "other")
         self.assertEqual(windows["custom"]["label"], "custom · Other quota")
 
-    def test_antigravity_windows_prioritize_gemini_before_3p_and_5h_before_weekly(self):
+    def test_antigravity_windows_prioritize_gemini_and_5h_before_weekly(self):
         requested_at = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
         summary = {
             "groups": [
@@ -668,8 +666,6 @@ class MappingTestCase(unittest.TestCase):
                 "gemini-weekly",
                 "gemini-argon-5h",
                 "gemini-argon-weekly",
-                "3p-5h",
-                "3p-weekly",
                 "custom",
             ],
         )

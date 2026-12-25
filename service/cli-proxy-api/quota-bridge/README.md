@@ -2,7 +2,7 @@
 
 T3 Code 的 CLIProxyAPI 来源原生只读取 Codex、Claude 和 Grok 账号。这个服务通过 hub 的管理接口读取其余账号的配额，转成 T3 Code 的 HTTP quota source 格式，并提供网页版进度条面板。
 
-- `GET /quota`：T3 Code 使用的 JSON。账号按 provider 归入 `providerInstanceId`。账号顺序跟随 hub 的调度优先级：`priority` 高的在前，同优先级按 provider 与 label 排列。
+- `GET /quota`：T3 Code 使用的 JSON。账号按 provider 归入 `providerInstanceId`。每个 provider 只返回 `priority` 最高的一个账号（并列时按文件名），账号顺序按 `priority` 降序、同优先级按 provider 排列。Antigravity 不展示 Claude & GPT (shared) 组（`3p-` 桶）。
 - `GET /`：浏览器面板，每 60 秒刷新；接口需要令牌时在页面输入一次，保存在浏览器本地。
 - `GET /healthz`：存活检查，不访问 hub。
 

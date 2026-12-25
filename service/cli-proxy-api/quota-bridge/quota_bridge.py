@@ -335,6 +335,8 @@ def antigravity_windows(summary: Any, requested_at: datetime) -> list[dict[str, 
             bucket_id = str(first_present(bucket, "bucketId", "bucket_id") or "").strip()
             if not bucket_id:
                 continue
+            if bucket_id.startswith("3p-"):  # Claude & GPT (shared) 组不展示
+                continue
             fraction = first_present(bucket, "remainingFraction", "remaining_fraction")
             if isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
                 continue
@@ -628,6 +630,22 @@ def collect_accounts(client: CliproxyApi) -> dict[str, Any]:
     if not jobs:
         log("hub listed no bridgeable accounts")
         return {"version": 1, "accounts": []}
+
+    by_provider: dict[str, list[tuple[dict[str, Any], Adapter]]] = {}
+    for account, adapter in jobs:
+        provider = str(account.get("provider") or "").strip().lower()
+        by_provider.setdefault(provider, []).append((account, adapter))
+    jobs = [
+        min(
+            candidates,
+            key=lambda item: (
+                -account_priority(item[0]),
+                str(item[0].get("name") or item[0].get("id") or "").casefold(),
+                str(item[0].get("id") or ""),
+            ),
+        )
+        for candidates in by_provider.values()
+    ]
 
     entries: list[tuple[int, dict[str, Any]]] = []
     with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
