@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import unittest
 import urllib.error
@@ -11,6 +12,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 
 import quota_bridge as bridge
 
@@ -463,6 +465,22 @@ class BridgeTestCase(unittest.TestCase):
                 if "resetsAt" in window:
                     datetime.fromisoformat(window["resetsAt"].replace("Z", "+00:00"))
 
+    def test_instance_id_override_keeps_order(self):
+        with mock.patch.dict(
+            os.environ, {"QUOTA_INSTANCE_ID_MAP": "minimax=acpRegistry_minimax_code"}
+        ):
+            status, payload = http_json(f"{self.service_url}/quota", token="t3-secret")
+        self.assertEqual(status, 200)
+        accounts = payload["accounts"]
+        self.assertEqual(
+            [a["id"] for a in accounts],
+            ["ag-p1.json", "MiniMax-M-Plan-CN.json", "copilot-1.json"],
+        )
+        self.assertEqual(
+            [a["providerInstanceId"] for a in accounts],
+            ["antigravity", "acpRegistry_minimax_code", "copilot"],
+        )
+
     def test_hub_and_copilot_requests(self):
         status, _ = http_json(f"{self.service_url}/quota", token="t3-secret")
         self.assertEqual(status, 200)
@@ -562,6 +580,20 @@ class MappingTestCase(unittest.TestCase):
         )
         with self.assertRaises(bridge.BridgeError):
             bridge.normalize_base_url("ftp://hub.example")
+
+    def test_instance_id_overrides_parsing(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(bridge.instance_id_overrides(), {})
+        with mock.patch.dict(
+            os.environ,
+            {
+                "QUOTA_INSTANCE_ID_MAP": " MiniMax = acpRegistry_minimax_code , , bad , copilot=acp_x "
+            },
+        ):
+            self.assertEqual(
+                bridge.instance_id_overrides(),
+                {"minimax": "acpRegistry_minimax_code", "copilot": "acp_x"},
+            )
 
     def test_account_priority_parsing(self):
         self.assertEqual(bridge.account_priority({}), 0)

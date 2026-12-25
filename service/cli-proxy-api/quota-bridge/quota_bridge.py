@@ -495,6 +495,17 @@ def account_priority(account: dict[str, Any]) -> int:
     return 0
 
 
+def instance_id_overrides() -> dict[str, str]:
+    overrides: dict[str, str] = {}
+    for item in os.environ.get("QUOTA_INSTANCE_ID_MAP", "").split(","):
+        provider, sep, instance_id = item.partition("=")
+        provider = provider.strip().lower()
+        instance_id = instance_id.strip()
+        if sep and provider and instance_id:
+            overrides[provider] = instance_id
+    return overrides
+
+
 def account_label(account: dict[str, Any], *candidates: Any) -> str:
     for candidate in candidates:
         if isinstance(candidate, str) and candidate.strip():
@@ -667,6 +678,11 @@ def collect_accounts(client: CliproxyApi) -> dict[str, Any]:
         )
     )
     results = [result for _, result in entries]
+    overrides = instance_id_overrides()
+    for result in results:
+        override = overrides.get(str(result.get("providerInstanceId") or ""))
+        if override:
+            result["providerInstanceId"] = override
     return {"version": 1, "accounts": results}
 
 

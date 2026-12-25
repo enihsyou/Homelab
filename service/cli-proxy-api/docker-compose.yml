@@ -85,6 +85,7 @@ services:
       CPA_URL: http://cli-proxy-api:8317
       CPA_MANAGEMENT_KEY: ${MANAGEMENT_KEY:?Set MANAGEMENT_KEY in .env}
       QUOTA_HTTP_TOKEN: ${QUOTA_BRIDGE_TOKEN:?Set QUOTA_BRIDGE_TOKEN in .env}
+      QUOTA_INSTANCE_ID_MAP: ${QUOTA_INSTANCE_ID_MAP:-}
     networks: [docker]
 
 networks:

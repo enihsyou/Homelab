@@ -33,7 +33,9 @@ Caddy 在现有 `cli-proxy-api.home.kokomi.site` 站点下用 `handle_path /quot
 CPA_MANAGEMENT_KEY='...' uv run --no-project python quota-bridge/quota_bridge.py
 ```
 
-环境变量：`CPA_URL`（hub 地址）、`CPA_MANAGEMENT_KEY`（必填）、`QUOTA_HTTP_TOKEN`（可选 Bearer 校验）、`QUOTA_HOST`、`QUOTA_PORT`、`CPA_TIMEOUT`。
+环境变量：`CPA_URL`（hub 地址）、`CPA_MANAGEMENT_KEY`（必填）、`QUOTA_HTTP_TOKEN`（可选 Bearer 校验）、`QUOTA_HOST`、`QUOTA_PORT`、`CPA_TIMEOUT`、`QUOTA_INSTANCE_ID_MAP`。
+
+`QUOTA_INSTANCE_ID_MAP` 用来把账号上报的 `providerInstanceId` 改成 T3 里的实例 id，格式是逗号分隔的 `provider=instanceId`，例如 `minimax=acpRegistry_minimax_code`。T3 的会话看板按 `providerInstanceId` 相等来匹配 HTTP 配额源，所以要让 MiniMax 线程的看板显示额度，就得把 MiniMax 账号上报成对应的 ACP 实例 id。映射只改上报值，不影响排序。
 
 ## 测试
 
