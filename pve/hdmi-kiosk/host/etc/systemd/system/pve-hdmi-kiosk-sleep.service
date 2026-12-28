@@ -1,0 +1,10 @@
+[Unit]
+Description=Put the living room Xiaomi TV to sleep on A-share trading days
+After=network-online.target pve-hdmi-kiosk-screen.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/default/pve-hdmi-kiosk-screen
+ExecStart=/usr/local/sbin/pve-hdmi-kiosk-sleep
+TimeoutStartSec=60

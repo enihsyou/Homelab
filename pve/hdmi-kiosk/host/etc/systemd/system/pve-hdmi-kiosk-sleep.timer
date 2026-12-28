@@ -1,0 +1,9 @@
+[Unit]
+Description=Check trading calendar and put Xiaomi TV to sleep at 15:10 Shanghai time
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 15:10:00 Asia/Shanghai
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
