@@ -1,0 +1,7 @@
+(?i).*
+(?i)~*
+(?i)*.sync-conflict-*
+(?i)*.tmp.md
+(?i){attachments,assets,附件,回收站,临时文件,tmp,temp,node_modules,vendor,dist,build}
+(?i)!*.md
+*

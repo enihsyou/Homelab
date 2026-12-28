@@ -1,0 +1,61 @@
+services:
+  syncthing:
+    container_name: qmd-sync
+    image: syncthing/syncthing:2.1.7
+    entrypoint: ["/bin/sh", "/etc/qmd/start.sh"]
+    environment:
+      STGUIADDRESS: ""
+      STNODEFAULTFOLDER: "true"
+    restart: unless-stopped
+    hostname: qmd-sync
+    labels:
+      service_repository: https://github.com/syncthing/syncthing
+    volumes:
+      - sync_config:/etc/qmd
+      - qmd_identity:/var/syncthing
+      - qmd_receive:/receive
+      - ipc:/ipc
+    ports:
+      - "${LAN_IP:-192.168.9.100}:22000:22000/tcp"
+    healthcheck:
+      test: ["CMD-SHELL", "syncthing cli show system >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+
+  qmd:
+    container_name: qmd
+    image: homelab-qmd:2.9.0
+    build: ./qmd-mcp
+    restart: unless-stopped
+    init: true
+    depends_on:
+      syncthing:
+        condition: service_healthy
+    labels:
+      service_repository: https://github.com/tobi/qmd
+    environment:
+      OBSIDIAN_FOLDER_ID: ${OBSIDIAN_FOLDER_ID:?Set OBSIDIAN_FOLDER_ID in .env}
+    volumes:
+      - qmd_receive:/receive:ro
+      - qmd_index:/index
+      - ipc:/ipc:ro
+    networks: [qmd_mcp]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8181/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 30s
+      timeout: 5s
+
+networks:
+  qmd_mcp:
+    external: true
+
+volumes:
+  sync_config:
+  ipc:
+  qmd_identity:
+    external: true
+  qmd_receive:
+    external: true
+  qmd_index:
+    external: true

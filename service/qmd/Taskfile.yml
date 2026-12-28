@@ -1,0 +1,53 @@
+version: "3"
+
+includes:
+  root:
+    taskfile: ../Taskfile.yml
+    internal: true
+
+tasks:
+  images:
+    cmds:
+      - task: root:pull-image
+        vars:
+          IMAGES: "syncthing/syncthing:2.1.7 zricethezav/gitleaks:v8.30.1 node:22-bookworm-slim node:22-bookworm"
+
+  build:
+    cmds:
+      - docker build --pull=false -t homelab-qmd:2.9.0 ./qmd-mcp
+
+  test:
+    cmds:
+      - task: build
+      - docker run --rm --pull never --network none --tmpfs /tmp:mode=1777 homelab-qmd:2.9.0 node test.mjs
+
+  init:
+    preconditions:
+      - sh: test "$(docker context show)" = kokomi
+    cmds:
+      - docker network inspect qmd_mcp >/dev/null 2>&1 || docker network create qmd_mcp
+      - for volume in qmd_identity qmd_receive qmd_index; do docker volume create "$volume"; done
+      - docker run --rm --pull never -v qmd_index:/index -u 0 homelab-qmd:2.9.0 chown 1000:1000 /index
+
+  key:
+    desc: Read the embedding key from stdin
+    silent: true
+    cmds:
+      - docker run --rm --pull never -i -v qmd_index:/index homelab-qmd:2.9.0 sh -ec 'umask 077; cat > /index/key.next; test -s /index/key.next; mv /index/key.next /index/key'
+
+  up:
+    cmds:
+      - task: build
+      - docker compose create --pull never syncthing
+      - docker cp syncthing/. qmd-sync:/etc/qmd/
+      - docker compose up -d --pull never --no-build --wait
+
+  pull:
+    cmds:
+      - task: images
+      - task: up
+
+  refresh:
+    desc: Trigger one incremental pass unless already running
+    cmds:
+      - docker exec qmd sh -c 'kill -USR2 $(pidof node)'

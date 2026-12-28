@@ -19,6 +19,8 @@ services:
       docker:
         gw_priority: 1
       default:
+      qmd_mcp:
+        gw_priority: -1
     volumes:
       - mcphub_data:/data
 
@@ -42,6 +44,8 @@ services:
       - mcphub_vectors:/var/lib/postgresql/data
 
 networks:
+  qmd_mcp:
+    external: true
   docker:
     external: true
 

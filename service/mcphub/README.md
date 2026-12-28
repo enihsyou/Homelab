@@ -37,6 +37,10 @@ Shared 的工具发现和选用规则统一维护在 dotfiles 全局 `AGENTS.md`
 
 改完用新会话确认全局规则已加载，`initialize.instructions` 只保留网关默认说明，再检查 `tools/list` 的固定工具及参数。用 `search_tools` 试搜「历史K线」「最近 N 根K线」「网页正文提取」和 `grafana alert`，确认首选分别为历史 K 线、最近 K 线、Exa 正文和 Grafana 告警。只有前三项直接带参数定义，其余先用 `describe_tool`。调用时传结果中的完整 `toolName`。
 
+### 私有记忆检索
+
+[QMD](../qmd/README.md) 仅在私有 `shared` 中按需提供 `qmd-memory_search` 和 `qmd-memory_get`。使用独立网络 `qmd_mcp`，首次启动 MCPHub 前需创建该外部网络（已有 QMD 部署可复用）。MCPHub 和 QMD 接入该网络，向量库仍留在原网络。
+
 ## 部署与维护
 
 在管理后台 Intelligence 中开启智能路由和渐进式披露。选择 OpenAI 兼容接口，填写硅基流动地址 `https://api.siliconflow.cn/v1` 和 API Key，模型使用 `BAAI/bge-m3`，维度为 1024，编码为 `float`。工具描述及检索词会发送到硅基流动。pgvector 连接由 Compose 的 `DB_URL` 提供。

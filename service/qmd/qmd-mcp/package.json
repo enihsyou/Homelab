@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.30.3",
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "@tobilu/qmd": "2.9.0",
+    "fast-glob": "3.3.3",
+    "zod": "4.6.7"
+  }
+}
