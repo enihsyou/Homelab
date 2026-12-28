@@ -2,11 +2,16 @@
 (?i)~*
 (?i)*.sync-conflict-*
 (?i)*.tmp.md
-/lore
-!/USER.md
-!/*/MEMORY.md
-!/*/journal/*.md
-/*/journal/*
-!/*/journal
-/*/*
-/*.*
+
+// Match children before their parents. An unignored directory includes its subtree.
+!/personas/genki-kanojo/{SOUL,MEMORY}.md
+!/personas/genki-kanojo/{journal,lore}/*.md
+!/personas/lore/*.md
+/personas/genki-kanojo/{journal,lore}/*
+/personas/lore/*
+!/personas/genki-kanojo/{journal,lore}
+/personas/genki-kanojo/*
+!/personas/{genki-kanojo,lore}
+/personas/*
+!/personas
+*

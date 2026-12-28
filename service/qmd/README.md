@@ -14,15 +14,23 @@
 | 集合 | 源设备 | 文件夹 ID | 接收目录 |
 | --- | --- | --- | --- |
 | Obsidian | Mac 和 Windows 共享的同一笔记库 | 沿用现有 ID | `/receive/vault` |
-| Persona | Mac，只发送 `~/.dotfiles/personas` | `qmd-persona` | `/receive/persona` |
+| Persona | Mac，复用 `~/.dotfiles` | `dotfiles` | `/receive/dotfiles` |
 | codex-mac | Mac，只发送 | `qmd-codex-mac` | `/receive/codex-mac` |
 | codex-windows | Windows，只发送 | `qmd-codex-windows` | `/receive/codex-windows` |
 
 两台电脑的 Codex 各自只共享 `~/.codex/memories_v2/rollout_summaries`。笔记和对话摘要按[忽略规则](syncthing/markdown.stignore)保留 Markdown。源端删除会传播，恢复依靠源端备份。
 
-Persona 从一台设备同步。若上级目录已有同步关系，源端将文件夹标记名设为已有的 `README.md`，避免向上级共享添加标记目录。接收端使用[独立规则](syncthing/persona.stignore)，索引只收录共享档案 `USER.md`、各人格的 `MEMORY.md` 和 `journal/*.md`。
+Persona 复用 Mac 上的 `dotfiles` 共享，避免重复监听子目录。Docker 端按[忽略规则](syncthing/persona.stignore)选择下载，QMD 按[索引规则](qmd-mcp/memory.mjs)再次筛选。范围限于 `personas/genki-kanojo/` 下的 `SOUL.md`、`MEMORY.md`、`journal/*.md`、`lore/*.md` 和共享世界书 `personas/lore/*.md`。
+
+Syncthing 按整个文件夹授权。接收端能看到共享内全部文件的元数据，也有权请求其内容。只接收模式阻止本地修改回传，忽略规则控制下载。需限制访问权限时，应单独共享允许访问的目录。
 
 QMD 启动时和每隔 30 分钟更新一次。同步未完成、存在本地偏离或无法确认整库删除时保留原索引。嵌入服务不可用时可继续全文搜索。
+
+## 添加目录
+
+- 已有规则覆盖的子目录会自动同步和入库。例如在 `personas/lore/` 新增 Markdown 词条即可。扩大筛选范围时，同时更新接收端忽略规则和 QMD 的 `selection()`，用[测试](qmd-mcp/test.mjs)确认允许和排除的文件。
+- 新增独立集合时，在 [folders](qmd-mcp/server.mjs) 中登记集合名、接收目录和 Syncthing 文件夹 ID。普通 Markdown 目录可沿用默认索引规则，在 [start.sh](syncthing/start.sh) 的目录列表中加上接收目录名即可。已有共享可复用原 ID，环境专用 ID 通过 Compose 从 `.env` 传入。
+- 运行 `task test` 和 `task up`。更改接收规则后重启 Syncthing，确认接收目录已有 `.stignore`，再配置只接收并让源端共享。同步完成后运行 `task refresh`，用 `memory_search` 和 `memory_get` 核对范围。新增集合自动参与全局搜索。
 
 ## 部署与维护
 

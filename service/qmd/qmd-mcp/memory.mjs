@@ -10,7 +10,7 @@ const ignore = ['**/{node_modules,vendor,dist,build,attachments,Attachments,asse
 
 function selection(name) {
   if (name === 'Persona') {
-    return { pattern: '{USER.md,*/MEMORY.md,*/journal/*.md}', ignore: [...ignore, 'lore/**'] }
+    return { pattern: 'personas/{genki-kanojo/{SOUL.md,MEMORY.md,journal/*.md,lore/*.md},lore/*.md}', ignore }
   }
   return { pattern: '**/*.[mM][dD]', ignore }
 }

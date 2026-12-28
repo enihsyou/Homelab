@@ -26,9 +26,11 @@ const path = '/tmp/notes'
 const folder = { path, id: 'trial' }
 await mkdir(path + '/.stfolder', { recursive: true })
 await mkdir(path + '/嵌套')
-const persona = { path: '/tmp/persona', id: 'qmd-persona' }
-await mkdir(persona.path + '/example/journal', { recursive: true })
-await mkdir(persona.path + '/lore')
+const persona = { path: '/tmp/dotfiles', id: 'dotfiles' }
+const personas = persona.path + '/personas'
+for (const dir of ['genki-kanojo/journal', 'genki-kanojo/lore', 'other', 'lore']) {
+  await mkdir(personas + '/' + dir, { recursive: true })
+}
 const store = await openIndex('/tmp/index.sqlite', { trial: folder, Persona: persona },
   `http://127.0.0.1:${api.address().port}/v1#BAAI/bge-m3`)
 const original = path + '/嵌套/note.md'
@@ -113,11 +115,13 @@ try {
   await assert.rejects(read(store, moved))
   assert.equal((await store.searchLex('recoverword')).length, 0)
   assert.equal((await search(store, 'recoverword')).results.length, 0)
-  const memories = ['USER.md', 'example/MEMORY.md', 'example/journal/2026-12-28.md']
-  for (const file of memories) await writeFile(persona.path + '/' + file, 'personaword PASSWORD=example')
-  for (const file of ['README.md', 'example/AGENTS.md', 'example/SOUL.md', 'lore/MEMORY.md',
-    'example/journal/test.tmp.md', 'example/journal/test.sync-conflict-1.md']) {
-    await writeFile(persona.path + '/' + file, 'excludedcontent')
+  const memories = ['genki-kanojo/SOUL.md', 'genki-kanojo/MEMORY.md', 'genki-kanojo/journal/2026-12-28.md',
+    'genki-kanojo/lore/pets.md', 'lore/README.md', 'lore/home.md']
+  for (const file of memories) await writeFile(personas + '/' + file, 'personaword PASSWORD=example')
+  await writeFile(persona.path + '/AGENTS.md', 'excludedcontent')
+  for (const file of ['README.md', 'USER.md', 'genki-kanojo/AGENTS.md', 'other/MEMORY.md', 'other/SOUL.md',
+    'genki-kanojo/journal/test.tmp.md', 'lore/test.sync-conflict-1.md']) {
+    await writeFile(personas + '/' + file, 'excludedcontent')
   }
   // A previous processor may have published zero children for an unchanged source.
   await store.update({ collections: ['Persona'], processors: {
@@ -128,10 +132,12 @@ try {
   assert.ok(calls.flat().some(text => text.includes('PASSWORD=example')))
   const resultSet = await search(store, 'personaword', 'Persona')
   assert.equal(resultSet.mode, 'hybrid')
-  assert.deepEqual(resultSet.results.map(hit => hit.source).sort(),
-    memories.map(file => 'qmd://Persona/' + file).sort())
-  await assert.rejects(read(store, 'qmd://Persona/example/SOUL.md'))
-  await assert.rejects(read(store, 'qmd://Persona/../example/MEMORY.md'))
+  assert.equal(resultSet.results.length, 3)
+  assert.deepEqual(store.internal.getActiveDocumentPaths('Persona').sort(),
+    memories.map(file => 'personas/' + file + '/content.md').sort())
+  await assert.rejects(read(store, 'qmd://Persona/personas/other/MEMORY.md'))
+  await assert.rejects(read(store, 'qmd://Persona/personas/USER.md'))
+  await assert.rejects(read(store, 'qmd://Persona/../personas/genki-kanojo/MEMORY.md'))
   assert.match((await read(store, resultSet.results[0].source)).text, /personaword/)
   assert.equal((await update(store, 'Persona')).unchanged, memories.length)
   console.log('PASS', { requests: calls.length, staleVectorsRemoved: result.staleVectorsRemoved })
