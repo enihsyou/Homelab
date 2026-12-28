@@ -19,7 +19,7 @@ sed -n 's|.*<apikey>\(.*\)</apikey>.*|\1|p' "$config" > /ipc/api.key
 test -s /ipc/api.key
 for folder in codex-windows codex-mac vault; do
   mkdir -p "/receive/$folder"
-  cp /etc/qmd/markdown.stignore "/receive/$folder/.stignore"
+  (cd "/receive/$folder" && sh /etc/qmd/markdown.sh > .stignore)
 done
 mkdir -p /receive/dotfiles
 cp /etc/qmd/persona.stignore /receive/dotfiles/.stignore

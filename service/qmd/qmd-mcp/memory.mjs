@@ -1,16 +1,15 @@
 import { createStore } from '@tobilu/qmd'
 import glob from 'fast-glob'
 import { lstat } from 'node:fs/promises'
-import { basename } from 'node:path'
+import persona from './persona.json' with { type: 'json' }
 
 export const model = 'https://api.siliconflow.cn/v1#BAAI/bge-m3'
-const suffix = '/content.md'
 const ignore = ['**/{node_modules,vendor,dist,build,attachments,Attachments,assets,附件,回收站,临时文件,tmp,temp}/**',
   '**/*.sync-conflict-*', '**/~*', '**/*.tmp.md']
 
 function selection(name) {
   if (name === 'Persona') {
-    return { pattern: 'personas/{genki-kanojo/{SOUL.md,MEMORY.md,journal/*.md,lore/*.md},lore/*.md}', ignore }
+    return { pattern: '{' + persona.join(',') + '}', ignore }
   }
   return { pattern: '**/*.[mM][dD]', ignore }
 }
@@ -40,25 +39,14 @@ export async function ready(store, name, { path, id }, rest) {
   if (files.length) return
   const previous = store.internal.getActiveDocumentPaths(name)
   if (!previous.length) return 'empty'
-  for (const entry of previous) {
-    const file = entry.slice(0, -suffix.length)
+  for (const file of previous) {
     const { local, global } = await rest('db/file', { folder: id, file })
     if (!local?.deleted || !global?.deleted) return 'unconfirmed_empty'
   }
 }
 
-// Keep the document keys and headings of the existing processor-backed index.
-const markdown = {
-  fingerprint: 'markdown-v1',
-  async process({ relativePath, bytes }) {
-    const body = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-    const title = basename(relativePath).slice(0, -3)
-    return [{ key: 'content.md', markdown: `# ${title}\n\n${body}` }]
-  },
-}
-
 export async function update(store, name) {
-  const result = await store.update({ collections: [name], processors: { [name]: markdown } })
+  const result = await store.update({ collections: [name] })
   const { indexed, updated, unchanged, removed, skipped, staleVectorsRemoved } = result
   return { indexed, updated, unchanged, removed, skipped, staleVectorsRemoved }
 }
@@ -75,7 +63,7 @@ export async function search(store, query, collection) {
     hits = await store.searchLex(query, { collection, limit: 3 })
   }
   return { mode, results: hits.map(hit => ({
-    source: (hit.file ?? hit.filepath).slice(0, -suffix.length),
+    source: hit.file ?? hit.filepath,
     excerpt: (hit.bestChunk || hit.body).slice(0, 280),
   })) }
 }
@@ -84,12 +72,11 @@ export async function read(store, source, offset = 0, limit = 2000) {
   if (!source.startsWith('qmd://') || source.split('/').includes('..')) throw new Error('invalid_source')
   // SDK lookups can also match suffixes or physical paths. Only admit exact active entries.
   const [collection, ...parts] = source.slice(6).split('/')
-  if (!store.internal.getActiveDocumentPaths(collection).includes(parts.join('/') + suffix)) {
+  if (!store.internal.getActiveDocumentPaths(collection).includes(parts.join('/'))) {
     throw new Error('not_found')
   }
-  const path = source + suffix
-  const doc = await store.get(path, { includeBody: true })
-  if (doc.filepath !== path) throw new Error('not_found')
+  const doc = await store.get(source, { includeBody: true })
+  if (doc.filepath !== source) throw new Error('not_found')
   const text = doc.body.slice(offset, offset + limit)
   return { source, text, next: offset + text.length < doc.body.length ? offset + text.length : null }
 }

@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { openIndex, read, ready, search, update, model } from './memory.mjs'
-import { rest } from './syncthing.mjs'
+import { rest, watch } from './syncthing.mjs'
 
 const folders = {
   'codex-windows': { path: '/receive/codex-windows', id: 'qmd-codex-windows' },
@@ -14,7 +14,7 @@ const folders = {
 }
 
 process.env.QMD_EMBED_KEY = readFileSync('/index/key', 'utf8').trim()
-const store = await openIndex('/index/memory.sqlite', folders)
+const store = await openIndex('/index/qmd.sqlite', folders)
 const operations = new AsyncLocalStorage()
 // QMD 2.9 uses fetch for remote embeddings. Limit egress and count each operation separately.
 const send = globalThis.fetch
@@ -45,8 +45,15 @@ async function measured(action, fn) {
   }
 }
 
-async function sync() {
-  for (const [name, folder] of Object.entries(folders)) {
+const pending = new Set()
+let running = false
+async function refresh(names = Object.keys(folders)) {
+  for (const name of names) pending.add(name)
+  if (running) return
+  running = true
+  for (const name of pending) {
+    pending.delete(name)
+    const folder = folders[name]
     await measured(name, async stats => {
       stats.error = 'sync_unavailable'
       stats.error = await ready(store, name, folder, rest)
@@ -59,6 +66,7 @@ async function sync() {
       stats.error = result.errors ? 'embed_failed' : stats.skipped ? 'file_skipped' : undefined
     }).catch(() => {}) // A failed source must not block the others.
   }
+  running = false
 }
 
 function tools() {
@@ -116,12 +124,7 @@ createServer(async (req, res) => {
   }
 }).listen(8181)
 
-let running = false
-async function refresh() {
-  if (running) return
-  running = true
-  try { await sync() } finally { running = false }
-}
-process.on('SIGUSR2', refresh)
+process.on('SIGUSR2', () => refresh())
 setInterval(refresh, 30 * 60 * 1000)
+watch(folders, refresh)
 await refresh()

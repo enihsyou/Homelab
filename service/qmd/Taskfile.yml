@@ -16,15 +16,21 @@ tasks:
     cmds:
       - docker build --pull=false -t homelab-qmd:2.9.0 ./qmd-mcp
 
+  persona:
+    desc: Add dotfiles-relative Markdown paths or regenerate the Persona download rules
+    cmds:
+      - node persona.mjs {{.CLI_ARGS}}
+
   test:
     cmds:
+      - node persona.mjs --check
       - task: build
       - docker run --rm --pull never --network none --tmpfs /tmp:mode=1777 homelab-qmd:2.9.0 node test.mjs
 
   init:
     desc: Create the shared network and persistent volumes
     cmds:
-      - docker network inspect qmd_mcp >/dev/null 2>&1 || docker network create qmd_mcp
+      - docker network create qmd_mcp || true
       - for volume in qmd_identity qmd_receive qmd_index; do docker volume create "$volume"; done
 
   key:

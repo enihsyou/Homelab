@@ -3,6 +3,16 @@ import { createServer } from 'node:http'
 import { mkdir, rename, unlink, writeFile, utimes, symlink } from 'node:fs/promises'
 import { once } from 'node:events'
 import { openIndex, read, ready, search, update } from './memory.mjs'
+import { changedCollections } from './syncthing.mjs'
+
+const collect = changedCollections({ trial: { id: 'folder' } })
+const state = to => ({ type: 'StateChanged', data: { folder: 'folder', to } })
+const change = { type: 'LocalIndexUpdated', data: { folder: 'folder' } }
+assert.equal(collect([state('scanning'), state('idle')]).size, 0)
+assert.equal(collect([state('syncing'), change, change]).size, 0)
+assert.deepEqual([...collect([state('sync-preparing'), state('idle')])], ['trial'])
+assert.equal(collect([state('idle')]).size, 0)
+assert.deepEqual([...collect([change, state('idle')])], ['trial'])
 
 const calls = []
 let limited = false
@@ -50,12 +60,12 @@ try {
   await symlink(original, path + '/link.md')
   assert.equal((await scan()).indexed, 1)
   assert.equal((await embed()).chunksEmbedded, 1)
-  assert.ok(calls.flat().some(text => text.includes('note') && text.includes('192.168.1.1')))
+  assert.ok(calls.flat().some(text => text.includes('192.168.1.1')))
   assert.equal((await search(store, 'beforeword')).results[0].source, source)
   const beforeQuery = calls.length
   await search(store, 'Bearer authentication')
   assert.ok(calls.slice(beforeQuery).flat().some(text => text.includes('Bearer authentication')))
-  assert.equal((await read(store, source, 0, 3)).text, '# n')
+  assert.equal((await read(store, source, 0, 3)).text, 'bef')
   await assert.rejects(read(store, '/etc/passwd'))
   await assert.rejects(read(store, 'qmd://trial/note.md'))
   for (const state of [{ state: 'scanning' }, { needTotalItems: 1 }, { pullErrors: 1 },
@@ -72,9 +82,9 @@ try {
   await embed()
   assert.equal(calls.length, n)
 
-  await writeFile(original, Buffer.from([0xff]))
-  assert.equal((await scan()).skipped, 1)
-  assert.match((await read(store, source)).text, /beforeword/)
+  await writeFile(original, '')
+  await scan()
+  await assert.rejects(read(store, source))
   await writeFile(original, 'afterword')
   await scan()
   assert.equal((await store.searchLex('beforeword')).length, 0)
@@ -115,18 +125,14 @@ try {
   await assert.rejects(read(store, moved))
   assert.equal((await store.searchLex('recoverword')).length, 0)
   assert.equal((await search(store, 'recoverword')).results.length, 0)
-  const memories = ['genki-kanojo/SOUL.md', 'genki-kanojo/MEMORY.md', 'genki-kanojo/journal/2026-12-28.md',
+  const memories = ['USER.md', 'genki-kanojo/SOUL.md', 'genki-kanojo/MEMORY.md', 'genki-kanojo/journal/2026-12-28.md',
     'genki-kanojo/lore/pets.md', 'lore/README.md', 'lore/home.md']
   for (const file of memories) await writeFile(personas + '/' + file, 'personaword PASSWORD=example')
   await writeFile(persona.path + '/AGENTS.md', 'excludedcontent')
-  for (const file of ['README.md', 'USER.md', 'genki-kanojo/AGENTS.md', 'other/MEMORY.md', 'other/SOUL.md',
+  for (const file of ['README.md', 'genki-kanojo/AGENTS.md', 'other/MEMORY.md', 'other/SOUL.md',
     'genki-kanojo/journal/test.tmp.md', 'lore/test.sync-conflict-1.md']) {
     await writeFile(personas + '/' + file, 'excludedcontent')
   }
-  // A previous processor may have published zero children for an unchanged source.
-  await store.update({ collections: ['Persona'], processors: {
-    Persona: { fingerprint: 'empty', async process() { return [] } },
-  } })
   assert.equal((await update(store, 'Persona')).indexed, memories.length)
   await store.embed({ collection: 'Persona' })
   assert.ok(calls.flat().some(text => text.includes('PASSWORD=example')))
@@ -134,9 +140,9 @@ try {
   assert.equal(resultSet.mode, 'hybrid')
   assert.equal(resultSet.results.length, 3)
   assert.deepEqual(store.internal.getActiveDocumentPaths('Persona').sort(),
-    memories.map(file => 'personas/' + file + '/content.md').sort())
+    memories.map(file => 'personas/' + file).sort())
   await assert.rejects(read(store, 'qmd://Persona/personas/other/MEMORY.md'))
-  await assert.rejects(read(store, 'qmd://Persona/personas/USER.md'))
+  assert.match((await read(store, 'qmd://Persona/personas/USER.md')).text, /^personaword/)
   await assert.rejects(read(store, 'qmd://Persona/../personas/genki-kanojo/MEMORY.md'))
   assert.match((await read(store, resultSet.results[0].source)).text, /personaword/)
   assert.equal((await update(store, 'Persona')).unchanged, memories.length)

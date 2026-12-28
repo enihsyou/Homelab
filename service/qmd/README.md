@@ -20,17 +20,28 @@
 
 两台电脑的 Codex 各自只共享 `~/.codex/memories_v2/rollout_summaries`。笔记和对话摘要按[忽略规则](syncthing/markdown.stignore)保留 Markdown。源端删除会传播，恢复依靠源端备份。
 
-Persona 复用 Mac 上的 `dotfiles` 共享，避免重复监听子目录。Docker 端按[忽略规则](syncthing/persona.stignore)选择下载，QMD 按[索引规则](qmd-mcp/memory.mjs)再次筛选。范围限于 `personas/genki-kanojo/` 下的 `SOUL.md`、`MEMORY.md`、`journal/*.md`、`lore/*.md` 和共享世界书 `personas/lore/*.md`。
+Persona 复用 Mac 上的 `dotfiles` 共享，避免重复监听子目录。[收录清单](qmd-mcp/persona.json)同时用于生成 Docker 端的[下载规则](syncthing/persona.stignore)和筛选 QMD 索引。默认收录共享档案 `personas/USER.md`、共享世界书 `personas/lore/*.md` 和 `personas/genki-kanojo/` 下的设定、记忆、日记与世界书。
 
 Syncthing 按整个文件夹授权。接收端能看到共享内全部文件的元数据，也有权请求其内容。只接收模式阻止本地修改回传，忽略规则控制下载。需限制访问权限时，应单独共享允许访问的目录。
 
-QMD 启动时和每隔 30 分钟更新一次。同步未完成、存在本地偏离或无法确认整库删除时保留原索引。嵌入服务不可用时可继续全文搜索。
+QMD 通过 Unix 套接字订阅 Syncthing 事件。文件夹发生变动并回到空闲状态后，只更新对应集合。启动时、事件流重连后和每隔 30 分钟检查全部集合。同步未完成、存在本地偏离或无法确认整库删除时保留原索引。嵌入服务不可用时可继续全文搜索。
 
 ## 添加目录
 
-- 已有规则覆盖的子目录会自动同步和入库。例如在 `personas/lore/` 新增 Markdown 词条即可。扩大筛选范围时，同时更新接收端忽略规则和 QMD 的 `selection()`，用[测试](qmd-mcp/test.mjs)确认允许和排除的文件。
-- 新增独立集合时，在 [folders](qmd-mcp/server.mjs) 中登记集合名、接收目录和 Syncthing 文件夹 ID。普通 Markdown 目录可沿用默认索引规则，在 [start.sh](syncthing/start.sh) 的目录列表中加上接收目录名即可。已有共享可复用原 ID，环境专用 ID 通过 Compose 从 `.env` 传入。
-- 运行 `task test` 和 `task up`。更改接收规则后重启 Syncthing，确认接收目录已有 `.stignore`，再配置只接收并让源端共享。同步完成后运行 `task refresh`，用 `memory_search` 和 `memory_get` 核对范围。新增集合自动参与全局搜索。
+已有规则覆盖的 Markdown 会自动入库。要扩大 Persona 范围，在本目录运行以下命令。路径相对于 dotfiles 根目录，支持单个文件或目录下的 `*.md`。重复添加同一路径不会产生重复规则。
+
+```sh
+task persona -- personas/USER.md
+task test
+task up
+docker compose restart syncthing
+```
+
+[生成脚本](persona.mjs)需要 Node.js 22.12 或更新版本。缩小范围时编辑清单，再运行不带参数的 `task persona`。忽略规则只影响后续同步，已有副本需另行处理。提交清单和生成的规则，`task test` 会检查两者是否一致。
+
+新增独立集合时，在 [folders](qmd-mcp/server.mjs) 中登记集合名、接收目录和 Syncthing 文件夹 ID。普通 Markdown 目录可沿用默认索引规则，在 [start.sh](syncthing/start.sh) 的目录列表中加上接收目录名。已有共享可复用原 ID，环境专用 ID 通过 Compose 从 `.env` 传入。测试部署并重启 Syncthing 后，确认接收目录已有 `.stignore`，再配置只接收并让源端共享。同步完成后用 `memory_search` 和 `memory_get` 核对范围。
+
+如果发送端一直显示同步未完成，先检查待传项。若只剩已接收笔记的父目录，运行 `docker compose restart syncthing`。[启动脚本](syncthing/markdown.sh)按已有目录生成规则，使 Syncthing 登记目录本身，同时排除非 Markdown 文件。
 
 ## 部署与维护
 
