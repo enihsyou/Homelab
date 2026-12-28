@@ -1,0 +1,12 @@
+(?i).*
+(?i)~*
+(?i)*.sync-conflict-*
+(?i)*.tmp.md
+/lore
+!/USER.md
+!/*/MEMORY.md
+!/*/journal/*.md
+/*/journal/*
+!/*/journal
+/*/*
+/*.*

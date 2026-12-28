@@ -2,4 +2,3 @@
 !package.json
 !pnpm-*
 !*.mjs
-!*.toml

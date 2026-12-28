@@ -1,17 +1,23 @@
 import { createStore } from '@tobilu/qmd'
 import glob from 'fast-glob'
 import { lstat } from 'node:fs/promises'
-import { processor } from './privacy.mjs'
+import { basename } from 'node:path'
 
 export const model = 'https://api.siliconflow.cn/v1#BAAI/bge-m3'
 const suffix = '/content.md'
 const ignore = ['**/{node_modules,vendor,dist,build,attachments,Attachments,assets,附件,回收站,临时文件,tmp,temp}/**',
   '**/*.sync-conflict-*', '**/~*', '**/*.tmp.md']
-const pattern = '**/*.[mM][dD]'
+
+function selection(name) {
+  if (name === 'Persona') {
+    return { pattern: '{USER.md,*/MEMORY.md,*/journal/*.md}', ignore: [...ignore, 'lore/**'] }
+  }
+  return { pattern: '**/*.[mM][dD]', ignore }
+}
 
 export async function openIndex(dbPath, folders, embed = model) {
   const collections = Object.fromEntries(Object.entries(folders).map(([name, { path }]) =>
-    [name, { path, pattern, ignore }]))
+    [name, { path, ...selection(name) }]))
   return createStore({ dbPath, config: {
     collections, models: { embed, embedOptions: { apiKeyEnv: 'QMD_EMBED_KEY' } },
   } })
@@ -29,6 +35,7 @@ export async function ready(store, name, { path, id }, rest) {
       status.receiveOnlyTotalItems !== 0 || status.invalid || status.error ||
       status.errors || status.watchError || !status.ignorePatterns) return 'sync_pending'
 
+  const { pattern, ignore } = selection(name)
   const files = await glob(pattern, { cwd: path, ignore, followSymbolicLinks: false })
   if (files.length) return
   const previous = store.internal.getActiveDocumentPaths(name)
@@ -40,13 +47,20 @@ export async function ready(store, name, { path, id }, rest) {
   }
 }
 
-export async function update(store, name, timeout) {
-  const stats = { blocked: 0, failed: 0 }
-  const result = await store.update({
-    collections: [name], processors: { [name]: processor(stats, timeout) },
-  })
+// Keep the document keys and headings of the existing processor-backed index.
+const markdown = {
+  fingerprint: 'markdown-v1',
+  async process({ relativePath, bytes }) {
+    const body = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    const title = basename(relativePath).slice(0, -3)
+    return [{ key: 'content.md', markdown: `# ${title}\n\n${body}` }]
+  },
+}
+
+export async function update(store, name) {
+  const result = await store.update({ collections: [name], processors: { [name]: markdown } })
   const { indexed, updated, unchanged, removed, skipped, staleVectorsRemoved } = result
-  return { indexed, updated, unchanged, removed, skipped, staleVectorsRemoved, ...stats }
+  return { indexed, updated, unchanged, removed, skipped, staleVectorsRemoved }
 }
 
 export async function search(store, query, collection) {

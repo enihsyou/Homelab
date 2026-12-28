@@ -21,4 +21,6 @@ for folder in codex-windows codex-mac vault; do
   mkdir -p "/receive/$folder"
   cp /etc/qmd/markdown.stignore "/receive/$folder/.stignore"
 done
+mkdir -p /receive/persona
+cp /etc/qmd/persona.stignore /receive/persona/.stignore
 exec syncthing serve --log-level=WARN --no-restart --no-browser --no-upgrade

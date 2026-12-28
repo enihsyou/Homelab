@@ -15,7 +15,7 @@ const api = createServer(async (req, res) => {
   assert.equal(dimensions, undefined)
   assert.equal(req.url, '/v1/embeddings')
   assert.equal(req.headers.authorization, 'Bearer synthetic')
-  assert.doesNotMatch(raw, /withheld|secretpath|brokeninput|sk-|PRIVATE KEY|user:pass/)
+  assert.doesNotMatch(raw, /excludedcontent/)
   calls.push(input)
   if (limited) res.writeHead(429)
   res.end(JSON.stringify({ model, data: input.map((_, index) => ({ index, embedding: Array(1024).fill(0.1) })) }))
@@ -26,14 +26,16 @@ const path = '/tmp/notes'
 const folder = { path, id: 'trial' }
 await mkdir(path + '/.stfolder', { recursive: true })
 await mkdir(path + '/嵌套')
-const store = await openIndex('/tmp/index.sqlite', { trial: folder },
+const persona = { path: '/tmp/persona', id: 'qmd-persona' }
+await mkdir(persona.path + '/example/journal', { recursive: true })
+await mkdir(persona.path + '/lore')
+const store = await openIndex('/tmp/index.sqlite', { trial: folder, Persona: persona },
   `http://127.0.0.1:${api.address().port}/v1#BAAI/bge-m3`)
 const original = path + '/嵌套/note.md'
 const source = 'qmd://trial/嵌套/note.md'
 const active = () => store.internal.getActiveDocumentPaths('trial')
 const embed = () => store.embed({ collection: 'trial' })
-const scan = timeout => update(store, 'trial', timeout)
-const leak = 'sk-' + 'A1b2'.repeat(9)
+const scan = () => update(store, 'trial')
 let deleted = false
 const rest = async route => ({
   'config/folders/trial': { type: 'receiveonly', path },
@@ -68,8 +70,8 @@ try {
   await embed()
   assert.equal(calls.length, n)
 
-  await writeFile(original, 'brokeninput')
-  assert.equal((await scan(1)).failed, 1)
+  await writeFile(original, Buffer.from([0xff]))
+  assert.equal((await scan()).skipped, 1)
   assert.match((await read(store, source)).text, /beforeword/)
   await writeFile(original, 'afterword')
   await scan()
@@ -83,21 +85,9 @@ try {
   await scan()
   assert.equal((await embed()).chunksEmbedded, 1)
 
-  const secrets = [leak, 'https://user:pass@host', '-----BEGIN OPENSSH PRIVATE KEY-----']
-  for (const secret of secrets) {
-    await writeFile(original, 'withheld ' + secret + ' # gitleaks:allow')
-    assert.equal((await scan()).blocked, 1)
-    assert.deepEqual(active(), [])
-    await assert.rejects(read(store, source))
-    await embed()
-    await writeFile(original, 'recoverword')
-    await scan()
-    await embed()
-  }
-  const badPath = path + '/secretpath-' + leak + '.md'
-  await writeFile(badPath, 'withheld')
-  assert.equal((await scan()).blocked, 1)
-  await unlink(badPath)
+  await writeFile(original, 'recoverword')
+  await scan()
+  await embed()
   // A second active path owns the exact same Markdown and vector.
   await writeFile(path + '/note.md', 'recoverword')
   await scan()
@@ -123,6 +113,27 @@ try {
   await assert.rejects(read(store, moved))
   assert.equal((await store.searchLex('recoverword')).length, 0)
   assert.equal((await search(store, 'recoverword')).results.length, 0)
+  const memories = ['USER.md', 'example/MEMORY.md', 'example/journal/2026-12-28.md']
+  for (const file of memories) await writeFile(persona.path + '/' + file, 'personaword PASSWORD=example')
+  for (const file of ['README.md', 'example/AGENTS.md', 'example/SOUL.md', 'lore/MEMORY.md',
+    'example/journal/test.tmp.md', 'example/journal/test.sync-conflict-1.md']) {
+    await writeFile(persona.path + '/' + file, 'excludedcontent')
+  }
+  // A previous processor may have published zero children for an unchanged source.
+  await store.update({ collections: ['Persona'], processors: {
+    Persona: { fingerprint: 'empty', async process() { return [] } },
+  } })
+  assert.equal((await update(store, 'Persona')).indexed, memories.length)
+  await store.embed({ collection: 'Persona' })
+  assert.ok(calls.flat().some(text => text.includes('PASSWORD=example')))
+  const resultSet = await search(store, 'personaword', 'Persona')
+  assert.equal(resultSet.mode, 'hybrid')
+  assert.deepEqual(resultSet.results.map(hit => hit.source).sort(),
+    memories.map(file => 'qmd://Persona/' + file).sort())
+  await assert.rejects(read(store, 'qmd://Persona/example/SOUL.md'))
+  await assert.rejects(read(store, 'qmd://Persona/../example/MEMORY.md'))
+  assert.match((await read(store, resultSet.results[0].source)).text, /personaword/)
+  assert.equal((await update(store, 'Persona')).unchanged, memories.length)
   console.log('PASS', { requests: calls.length, staleVectorsRemoved: result.staleVectorsRemoved })
 } finally {
   api.close()

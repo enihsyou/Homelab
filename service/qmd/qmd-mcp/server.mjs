@@ -9,6 +9,7 @@ import { rest } from './syncthing.mjs'
 const folders = {
   'codex-windows': { path: '/receive/codex-windows', id: 'qmd-codex-windows' },
   'codex-mac': { path: '/receive/codex-mac', id: 'qmd-codex-mac' },
+  Persona: { path: '/receive/persona', id: 'qmd-persona' },
   Obsidian: { path: '/receive/vault', id: process.env.OBSIDIAN_FOLDER_ID },
 }
 
@@ -74,7 +75,7 @@ function tools() {
       }
     })
   }
-  tool('memory_search', '搜索个人记忆、历史对话摘要和 Obsidian 笔记。返回最多三条摘录和来源。检索词会发送到硅基流动，请勿包含凭据。',
+  tool('memory_search', '搜索历史对话摘要、Obsidian 笔记和 Persona 人格记忆。默认搜索全部来源。返回最多三条摘录和来源。检索词会发送到硅基流动，请勿包含凭据。',
     z.object({
       query: z.string().trim().min(1).max(500).regex(/^[^\r\n]+$/),
       collection: z.enum(Object.keys(folders)).optional(),

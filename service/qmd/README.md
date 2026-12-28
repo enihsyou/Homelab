@@ -2,10 +2,10 @@
 
 在 [MCPHub](../mcphub/README.md) 的私有 `shared` 分组中按需调用两个工具。
 
-- `qmd-memory_search` 只需一行 `query`，默认搜索全部记忆，返回最多 3 条摘录和来源。只想查笔记或某台电脑的对话摘要时，可将 `collection` 设为 `Obsidian`、`codex-mac` 或 `codex-windows`。
+- `qmd-memory_search` 只需一行 `query`，默认搜索全部记忆，返回最多 3 条摘录和来源。需要限定来源时，可将 `collection` 设为 `Obsidian`、`Persona`、`codex-mac` 或 `codex-windows`。
 - `qmd-memory_get` 接收搜索结果中的 `source`，可跨设备读取最近一次入库的正文，无需本机路径。默认返回 2,000 个字符，最多 4,000 个，续读时将 `next` 原样传给 `offset`。读取不调用模型。
 
-[检索服务](qmd-mcp/) 通过 QMD SDK 组合全文和向量搜索，关闭扩写与重排。Gitleaks 在入库前检查文件路径、标题和正文。通过检查的文档片段会发给硅基流动 `BAAI/bge-m3`，检索词会直接发送。请勿在查询中包含凭据。检测可能漏掉凭据，也不会隐去个人信息，敏感笔记请在同步前排除。
+[检索服务](qmd-mcp/) 通过 QMD SDK 组合全文和向量搜索，关闭扩写与重排。文档片段和检索词会发给硅基流动 `BAAI/bge-m3`，入库和读取时均不做凭据检测或脱敏。请在同步前排除敏感文件，查询中也请勿包含凭据。
 
 ## 同步与索引
 
@@ -14,12 +14,15 @@
 | 集合 | 源设备 | 文件夹 ID | 接收目录 |
 | --- | --- | --- | --- |
 | Obsidian | Mac 和 Windows 共享的同一笔记库 | 沿用现有 ID | `/receive/vault` |
+| Persona | Mac，只发送 `~/.dotfiles/personas` | `qmd-persona` | `/receive/persona` |
 | codex-mac | Mac，只发送 | `qmd-codex-mac` | `/receive/codex-mac` |
 | codex-windows | Windows，只发送 | `qmd-codex-windows` | `/receive/codex-windows` |
 
-两台电脑各自只共享 `~/.codex/memories_v2/rollout_summaries`。接收端按[忽略规则](syncthing/markdown.stignore)保留 Markdown。源端删除会传播，恢复依靠源端备份。
+两台电脑的 Codex 各自只共享 `~/.codex/memories_v2/rollout_summaries`。笔记和对话摘要按[忽略规则](syncthing/markdown.stignore)保留 Markdown。源端删除会传播，恢复依靠源端备份。
 
-QMD 启动时和每隔 30 分钟更新一次。同步未完成、存在本地偏离或无法确认整库删除时保留原索引。命中凭据的文档会从检索结果撤下，接收卷仍保留文件。嵌入服务不可用时可继续全文搜索。
+Persona 从一台设备同步。若上级目录已有同步关系，源端将文件夹标记名设为已有的 `README.md`，避免向上级共享添加标记目录。接收端使用[独立规则](syncthing/persona.stignore)，索引只收录共享档案 `USER.md`、各人格的 `MEMORY.md` 和 `journal/*.md`。
+
+QMD 启动时和每隔 30 分钟更新一次。同步未完成、存在本地偏离或无法确认整库删除时保留原索引。嵌入服务不可用时可继续全文搜索。
 
 ## 部署与维护
 
