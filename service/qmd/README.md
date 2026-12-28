@@ -5,6 +5,32 @@
 - `qmd-memory_search` 只需一行 `query`，默认搜索全部记忆，返回最多 3 条摘录、日期和来源。用可选的 `collection` 限定集合。
 - `qmd-memory_get` 接收搜索结果中的 `source`，可跨设备读取最近一次入库的正文，无需本机路径。默认返回 2,000 个字符，最多 4,000 个，续读时将 `next` 原样传给 `offset`。读取不调用模型。
 
+```text
+MacBook Pro               Windows
+├─ Obsidian Vault         ├─ Obsidian Vault
+├─ Persona (selected)     └─ Codex V2 summaries
+└─ Codex V2 summaries                │
+           │                         │
+           └─────── Syncthing ───────┘
+                        ↓
+┌── Docker host / service/qmd ──────────────────┐
+│      qmd-sync (Syncthing, receive only)       │
+│          │                         │          │
+│     qmd_receive               Sync events     │
+│  (read-only mount)           (Unix socket)    │
+│          ↓                         ↓          │
+│              qmd (QMD SDK + MCP)              │
+│        Index on sync + 30 min fallback        │
+│       SQLite: full-text + vector index        │
+│                                               │
+│    MCP requests               Embeddings      │
+└──────────┼─────────────────────────┼──────────┘
+           ↑                         ↓
+    MCPHub / shared             SiliconFlow
+           ↑                    BAAI/bge-m3
+      AI clients
+```
+
 [检索服务](qmd-mcp/) 从全文和向量搜索的前 20 个候选中，优先展示与首条同集合、覆盖相同关键词的较新记录。只有一个匹配词时仅比较前三条。多个词部分命中时，用已命中的词在本地全文索引补查，补入的摘录还需覆盖更多查询词。最多提升一条，保留原首条。Codex 摘要按文件名中的会话时间比较，其他文档按索引记录的修改时间比较，日期使用 UTC。查现行规则时仍需核对生效版本。
 
 QMD 不使用查询扩写或模型重排。文档片段和检索词会发给硅基流动 `BAAI/bge-m3`，入库和读取时均不做凭据检测或脱敏。请在同步前排除敏感文件，查询中也请勿包含凭据。
