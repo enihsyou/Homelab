@@ -48,6 +48,9 @@ try {
   assert.equal((await embed()).chunksEmbedded, 1)
   assert.ok(calls.flat().some(text => text.includes('note') && text.includes('192.168.1.1')))
   assert.equal((await search(store, 'beforeword')).results[0].source, source)
+  const beforeQuery = calls.length
+  await search(store, 'Bearer authentication')
+  assert.ok(calls.slice(beforeQuery).flat().some(text => text.includes('Bearer authentication')))
   assert.equal((await read(store, source, 0, 3)).text, '# n')
   await assert.rejects(read(store, '/etc/passwd'))
   await assert.rejects(read(store, 'qmd://trial/note.md'))
@@ -86,9 +89,6 @@ try {
     assert.equal((await scan()).blocked, 1)
     assert.deepEqual(active(), [])
     await assert.rejects(read(store, source))
-    const beforeQuery = calls.length
-    await assert.rejects(search(store, secret))
-    assert.equal(calls.length, beforeQuery)
     await embed()
     await writeFile(original, 'recoverword')
     await scan()

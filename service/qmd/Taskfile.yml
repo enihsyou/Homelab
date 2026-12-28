@@ -22,15 +22,13 @@ tasks:
       - docker run --rm --pull never --network none --tmpfs /tmp:mode=1777 homelab-qmd:2.9.0 node test.mjs
 
   init:
-    preconditions:
-      - sh: test "$(docker context show)" = kokomi
+    desc: Create the shared network and persistent volumes
     cmds:
       - docker network inspect qmd_mcp >/dev/null 2>&1 || docker network create qmd_mcp
       - for volume in qmd_identity qmd_receive qmd_index; do docker volume create "$volume"; done
-      - docker run --rm --pull never -v qmd_index:/index -u 0 homelab-qmd:2.9.0 chown 1000:1000 /index
 
   key:
-    desc: Read the embedding key from stdin
+    desc: Set or rotate the embedding key from stdin
     silent: true
     cmds:
       - docker run --rm --pull never -i -v qmd_index:/index homelab-qmd:2.9.0 sh -ec 'umask 077; cat > /index/key.next; test -s /index/key.next; mv /index/key.next /index/key'

@@ -1,7 +1,7 @@
 import { createStore } from '@tobilu/qmd'
 import glob from 'fast-glob'
 import { lstat } from 'node:fs/promises'
-import { processor, safe } from './privacy.mjs'
+import { processor } from './privacy.mjs'
 
 export const model = 'https://api.siliconflow.cn/v1#BAAI/bge-m3'
 const suffix = '/content.md'
@@ -50,7 +50,6 @@ export async function update(store, name, timeout) {
 }
 
 export async function search(store, query, collection) {
-  if (!await safe(query)) throw new Error('unsafe_query')
   const lex = { type: 'lex', query }
   const options = { collection, rerank: false, limit: 3, chunkStrategy: 'regex' }
   let hits

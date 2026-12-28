@@ -7,6 +7,7 @@ RUN corepack enable && pnpm install --frozen-lockfile --prod
 
 FROM node:22-bookworm-slim
 WORKDIR /app
+RUN install -d -o node -g node -m 0700 /index
 COPY --from=build /app /app
 COPY --from=scanner /usr/bin/gitleaks /usr/local/bin/
 COPY *.mjs *.toml ./
