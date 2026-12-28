@@ -4,8 +4,22 @@ import { mkdir, rename, unlink, writeFile, utimes, symlink } from 'node:fs/promi
 import { once } from 'node:events'
 import { openIndex, read, ready, search, update } from './memory.mjs'
 import { changedCollections } from './syncthing.mjs'
+import { foldersFrom } from './folders.mjs'
 
-const collect = changedCollections({ trial: { id: 'folder' } })
+const item = { dir: 'project', id: 'qmd-project', include: ['notes/*.md'] }
+const { Project } = foldersFrom({ Project: item })
+assert.equal(Project.path, '/receive/project')
+assert.throws(() => foldersFrom({ Project: item, Copy: { ...item, dir: 'copy' } }))
+assert.throws(() => foldersFrom({ Project: item, Copy: { ...item, id: 'other' } }))
+for (const include of [[], ['../outside.md'], ['**/*'], ['/absolute.md'], ['*.txt']]) {
+  assert.throws(() => foldersFrom({ Project: { ...item, include } }))
+}
+
+const collect = changedCollections({ trial: { id: 'folder' }, Project })
+assert.deepEqual([...collect([
+  { type: 'LocalIndexUpdated', data: { folder: Project.id } },
+  { type: 'StateChanged', data: { folder: Project.id, to: 'idle' } },
+])], ['Project'])
 const state = to => ({ type: 'StateChanged', data: { folder: 'folder', to } })
 const change = { type: 'LocalIndexUpdated', data: { folder: 'folder' } }
 assert.equal(collect([state('scanning'), state('idle')]).size, 0)
@@ -33,15 +47,22 @@ const api = createServer(async (req, res) => {
 await once(api, 'listening')
 process.env.QMD_EMBED_KEY = 'synthetic'
 const path = '/tmp/notes'
-const folder = { path, id: 'trial' }
+const folder = { path, id: 'trial', include: 'all' }
 await mkdir(path + '/.stfolder', { recursive: true })
 await mkdir(path + '/嵌套')
-const persona = { path: '/tmp/dotfiles', id: 'dotfiles' }
+const persona = { path: '/tmp/dotfiles', id: 'dotfiles', include: [
+  'personas/USER.md', 'personas/lore/*.md', 'personas/genki-kanojo/SOUL.md',
+  'personas/genki-kanojo/MEMORY.md', 'personas/genki-kanojo/journal/*.md', 'personas/genki-kanojo/lore/*.md',
+] }
 const personas = persona.path + '/personas'
 for (const dir of ['genki-kanojo/journal', 'genki-kanojo/lore', 'other', 'lore']) {
   await mkdir(personas + '/' + dir, { recursive: true })
 }
-const store = await openIndex('/tmp/index.sqlite', { trial: folder, Persona: persona },
+const project = { ...Project, path: '/tmp/project' }
+await mkdir(project.path + '/notes', { recursive: true })
+await writeFile(project.path + '/notes/example.md', 'projectword')
+await writeFile(project.path + '/other.md', 'excludedcontent')
+const store = await openIndex('/tmp/index.sqlite', { trial: folder, Persona: persona, Project: project },
   `http://127.0.0.1:${api.address().port}/v1#BAAI/bge-m3`)
 const original = path + '/嵌套/note.md'
 const source = 'qmd://trial/嵌套/note.md'
@@ -146,6 +167,10 @@ try {
   await assert.rejects(read(store, 'qmd://Persona/../personas/genki-kanojo/MEMORY.md'))
   assert.match((await read(store, resultSet.results[0].source)).text, /personaword/)
   assert.equal((await update(store, 'Persona')).unchanged, memories.length)
+  assert.equal((await update(store, 'Project')).indexed, 1)
+  await store.embed({ collection: 'Project' })
+  assert.equal((await read(store, 'qmd://Project/notes/example.md')).text, 'projectword')
+  await assert.rejects(read(store, 'qmd://Project/other.md'))
   console.log('PASS', { requests: calls.length, staleVectorsRemoved: result.staleVectorsRemoved })
 } finally {
   api.close()

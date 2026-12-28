@@ -35,8 +35,7 @@ services:
         condition: service_healthy
     labels:
       service_repository: https://github.com/tobi/qmd
-    environment:
-      OBSIDIAN_FOLDER_ID: ${OBSIDIAN_FOLDER_ID:?Set OBSIDIAN_FOLDER_ID in .env}
+    env_file: .env
     volumes:
       - qmd_receive:/receive:ro
       - qmd_index:/index

@@ -1,0 +1,29 @@
+{
+  "codex-windows": {
+    "dir": "codex-windows",
+    "id": "qmd-codex-windows",
+    "include": "all"
+  },
+  "codex-mac": {
+    "dir": "codex-mac",
+    "id": "qmd-codex-mac",
+    "include": "all"
+  },
+  "Persona": {
+    "dir": "dotfiles",
+    "id": "dotfiles",
+    "include": [
+      "personas/USER.md",
+      "personas/genki-kanojo/MEMORY.md",
+      "personas/genki-kanojo/SOUL.md",
+      "personas/genki-kanojo/journal/*.md",
+      "personas/genki-kanojo/lore/*.md",
+      "personas/lore/*.md"
+    ]
+  },
+  "Obsidian": {
+    "dir": "vault",
+    "id": "$OBSIDIAN_FOLDER_ID",
+    "include": "all"
+  }
+}

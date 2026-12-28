@@ -4,15 +4,11 @@ import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { openIndex, read, ready, search, update, model } from './memory.mjs'
+import manifest from './folders.json' with { type: 'json' }
+import { foldersFrom } from './folders.mjs'
 import { rest, watch } from './syncthing.mjs'
 
-const folders = {
-  'codex-windows': { path: '/receive/codex-windows', id: 'qmd-codex-windows' },
-  'codex-mac': { path: '/receive/codex-mac', id: 'qmd-codex-mac' },
-  Persona: { path: '/receive/dotfiles', id: 'dotfiles' },
-  Obsidian: { path: '/receive/vault', id: process.env.OBSIDIAN_FOLDER_ID },
-}
-
+const folders = foldersFrom(manifest)
 process.env.QMD_EMBED_KEY = readFileSync('/index/key', 'utf8').trim()
 const store = await openIndex('/index/qmd.sqlite', folders)
 const operations = new AsyncLocalStorage()
@@ -83,7 +79,7 @@ function tools() {
       }
     })
   }
-  tool('memory_search', '搜索历史对话摘要、Obsidian 笔记、Persona 人格记忆和世界书。默认搜索全部来源。返回最多三条摘录和来源。检索词会发送到硅基流动，请勿包含凭据。',
+  tool('memory_search', '搜索历史对话摘要、笔记、人格记忆和其他已收录的 Markdown。默认搜索全部来源。最多返回三条，按相关性排序，可能有旧记录。核对现行规则时请换词查找后续修正。检索词会发送到硅基流动，请勿包含凭据。',
     z.object({
       query: z.string().trim().min(1).max(500).regex(/^[^\r\n]+$/),
       collection: z.enum(Object.keys(folders)).optional(),

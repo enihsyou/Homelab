@@ -1,28 +1,26 @@
 import { createStore } from '@tobilu/qmd'
 import glob from 'fast-glob'
 import { lstat } from 'node:fs/promises'
-import persona from './persona.json' with { type: 'json' }
 
 export const model = 'https://api.siliconflow.cn/v1#BAAI/bge-m3'
 const ignore = ['**/{node_modules,vendor,dist,build,attachments,Attachments,assets,附件,回收站,临时文件,tmp,temp}/**',
   '**/*.sync-conflict-*', '**/~*', '**/*.tmp.md']
 
-function selection(name) {
-  if (name === 'Persona') {
-    return { pattern: '{' + persona.join(',') + '}', ignore }
-  }
-  return { pattern: '**/*.[mM][dD]', ignore }
+function selection(include) {
+  if (include === 'all') return { pattern: '**/*.[mM][dD]', ignore }
+  const pattern = include.length === 1 ? include[0] : '{' + include.join(',') + '}'
+  return { pattern, ignore }
 }
 
 export async function openIndex(dbPath, folders, embed = model) {
-  const collections = Object.fromEntries(Object.entries(folders).map(([name, { path }]) =>
-    [name, { path, ...selection(name) }]))
+  const collections = Object.fromEntries(Object.entries(folders).map(([name, { path, include }]) =>
+    [name, { path, ...selection(include) }]))
   return createStore({ dbPath, config: {
     collections, models: { embed, embedOptions: { apiKeyEnv: 'QMD_EMBED_KEY' } },
   } })
 }
 
-export async function ready(store, name, { path, id }, rest) {
+export async function ready(store, name, { path, id, include }, rest) {
   for (const dir of [path, path + '/.stfolder']) {
     if (!(await lstat(dir)).isDirectory()) return 'missing_marker'
   }
@@ -34,7 +32,7 @@ export async function ready(store, name, { path, id }, rest) {
       status.receiveOnlyTotalItems !== 0 || status.invalid || status.error ||
       status.errors || status.watchError || !status.ignorePatterns) return 'sync_pending'
 
-  const { pattern, ignore } = selection(name)
+  const { pattern, ignore } = selection(include)
   const files = await glob(pattern, { cwd: path, ignore, followSymbolicLinks: false })
   if (files.length) return
   const previous = store.internal.getActiveDocumentPaths(name)

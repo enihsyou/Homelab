@@ -17,10 +17,12 @@ sed -i -E '
 ' "$config"
 sed -n 's|.*<apikey>\(.*\)</apikey>.*|\1|p' "$config" > /ipc/api.key
 test -s /ipc/api.key
-for folder in codex-windows codex-mac vault; do
+while read -r folder mode; do
   mkdir -p "/receive/$folder"
-  (cd "/receive/$folder" && sh /etc/qmd/markdown.sh > .stignore)
-done
-mkdir -p /receive/dotfiles
-cp /etc/qmd/persona.stignore /receive/dotfiles/.stignore
+  case "$mode" in
+    markdown) (cd "/receive/$folder" && sh /etc/qmd/markdown.sh > .stignore) ;;
+    selected) cp "/etc/qmd/$folder.stignore" "/receive/$folder/.stignore" ;;
+    *) exit 1 ;;
+  esac
+done < /etc/qmd/folders
 exec syncthing serve --log-level=WARN --no-restart --no-browser --no-upgrade

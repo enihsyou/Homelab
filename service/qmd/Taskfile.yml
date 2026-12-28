@@ -16,14 +16,14 @@ tasks:
     cmds:
       - docker build --pull=false -t homelab-qmd:2.9.0 ./qmd-mcp
 
-  persona:
-    desc: Add dotfiles-relative Markdown paths or regenerate the Persona download rules
+  folder:
+    desc: List collections, add a folder, include Markdown paths or share with a paired device
     cmds:
-      - node persona.mjs {{.CLI_ARGS}}
+      - node --env-file=.env folders.mjs {{.CLI_ARGS}}
 
   test:
     cmds:
-      - node persona.mjs --check
+      - node --env-file=.env folders.mjs prepare
       - task: build
       - docker run --rm --pull never --network none --tmpfs /tmp:mode=1777 homelab-qmd:2.9.0 node test.mjs
 
@@ -41,9 +41,11 @@ tasks:
 
   up:
     cmds:
+      - node --env-file=.env folders.mjs prepare
       - task: build
       - docker compose create --pull never syncthing
       - docker cp syncthing/. qmd-sync:/etc/qmd/
+      - docker cp .local/rules/. qmd-sync:/etc/qmd/
       - docker compose up -d --pull never --no-build --wait
 
   pull:
