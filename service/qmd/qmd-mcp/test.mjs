@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, rename, unlink, writeFile, utimes, symlink } from 'node:fs/promises'
 import { once } from 'node:events'
-import { openIndex, read, ready, search, update } from './memory.mjs'
+import { openIndex, preferRecent, read, ready, search, update } from './memory.mjs'
 import { changedCollections } from './syncthing.mjs'
 import { foldersFrom } from './folders.mjs'
 
@@ -77,6 +77,28 @@ const rest = async route => ({
 })[route]
 
 try {
+  const old = { source: 'qmd://trial/old.md', time: '2026-01-01', body: '行情延迟 周末' }
+  const newer = { ...old, source: 'qmd://trial/new.md', time: '2026-01-02' }
+  const unrelated = { ...newer, body: '周末出游', time: '2026-01-03' }
+  const other = { ...newer, source: 'qmd://other/new.md', time: '2026-01-04' }
+  const hits = [old, unrelated, other, newer]
+  assert.deepEqual(await preferRecent(store, hits, ['行情', '延迟', '周末']), [newer, old, unrelated, other])
+  assert.deepEqual(await preferRecent(store, hits, ['周末']), [unrelated, old, other, newer])
+  assert.deepEqual(await preferRecent(store, hits, ['semantic']), hits)
+
+  const correction = path + '/correction.md'
+  await writeFile(correction, 'metadata'.repeat(50) + '\n行情 延迟 午休 周末 两分钟')
+  await utimes(correction, new Date('2026-01-06'), new Date('2026-01-06'))
+  await scan()
+  const promoted = await preferRecent(store, [old], ['行情', '延迟', '周末', '两分钟'])
+  assert.equal(promoted[0].source, 'qmd://trial/correction.md')
+  assert.equal(promoted[1], old)
+  const correctionHit = (await search(store, '行情 延迟 周末', 'trial')).results[0]
+  assert.equal(correctionHit.date, '2026-01-06')
+  assert.match(correctionHit.excerpt, /两分钟/)
+  await unlink(correction)
+  await scan()
+
   await writeFile(original, 'beforeword https://example.org 192.168.1.1')
   await symlink(original, path + '/link.md')
   assert.equal((await scan()).indexed, 1)
@@ -113,7 +135,9 @@ try {
   const beforeLimit = calls.length
   await embed().catch(() => {})
   assert.ok(calls.length > beforeLimit)
-  assert.equal((await search(store, 'afterword')).results.length, 1)
+  const fallback = await search(store, 'afterword')
+  assert.equal(fallback.results.length, 1)
+  assert.match(fallback.results[0].date, /^\d{4}-\d{2}-\d{2}$/)
   limited = false
   await scan()
   assert.equal((await embed()).chunksEmbedded, 1)

@@ -2,11 +2,11 @@
 
 客户端使用 Bearer Token 连接 `https://mcphub.home.kokomi.site/mcp/$smart/shared`。PowerShell 中用单引号保留 `$smart`。Claude Code 设置 `alwaysLoad: false`。
 
-在 [管理后台](https://mcphub.home.kokomi.site/) 维护私有分组 `shared`。调整前先核对线上分组和上游配置。下文记录 2026-12-21 的取舍，实际启用范围以线上配置为准。
+在 [管理后台](https://mcphub.home.kokomi.site/) 维护私有分组 `shared`。调整前先核对线上分组和上游配置。实际启用范围以线上配置为准。
 
 ## Shared 工具取舍
 
-业务工具从 78 个减到 34 个，其中固定工具从 7 个减到 3 个。客户端入口另有 `search_tools`、`describe_tool`、`call_tool`。固定工具会增加每次列出的参数和描述，按需工具主要影响检索结果。常用且用途明确的工具才固定，低频但有独特价值的工具按需保留。短期零调用不足以决定停用。
+分组固定展示三个网页搜索工具和两个私有记忆工具。客户端入口另有 `search_tools`、`describe_tool`、`call_tool`。固定工具会增加每次列出的参数和描述，按需工具主要影响检索结果。常用且用途明确的工具才固定，低频但有独特价值的工具按需保留。短期零调用不足以决定停用。
 
 ### 搜索与网页阅读
 
@@ -39,7 +39,7 @@ Shared 的工具发现和选用规则统一维护在 dotfiles 全局 `AGENTS.md`
 
 ### 私有记忆检索
 
-[QMD](../qmd/README.md) 仅在私有 `shared` 中按需提供 `qmd-memory_search` 和 `qmd-memory_get`。使用独立网络 `qmd_mcp`，首次启动 MCPHub 前需创建该外部网络（已有 QMD 部署可复用）。MCPHub 和 QMD 接入该网络，向量库仍留在原网络。
+[QMD](../qmd/README.md) 仅在私有 `shared` 中固定展示 `qmd-memory_search` 和 `qmd-memory_get`。将分组内 `qmd` 的 `tools` 与 `pinnedTools` 都设为 `["memory_search", "memory_get"]`，新连接的 `tools/list` 应直接列出这两个工具。使用独立网络 `qmd_mcp`，首次启动 MCPHub 前需创建该外部网络（已有 QMD 部署可复用）。MCPHub 和 QMD 接入该网络，向量库仍留在原网络。
 
 ## 部署与维护
 

@@ -49,21 +49,93 @@ export async function update(store, name) {
   return { indexed, updated, unchanged, removed, skipped, staleVectorsRemoved }
 }
 
+const segmenter = new Intl.Segmenter('zh', { granularity: 'word' })
+
+function keywords(query) {
+  const terms = new Set()
+  for (const { segment, isWordLike } of segmenter.segment(query.toLowerCase())) {
+    if (isWordLike && segment.length > 1) terms.add(segment)
+  }
+  return [...terms]
+}
+
+async function datedHit(store, hit) {
+  const source = hit.file ?? hit.filepath
+  // Codex can regenerate all summaries together. Their mtimes then describe the batch.
+  const session = source.match(/^qmd:\/\/codex-[^/]+\/(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-/)
+  const time = session ? session[1] + 'T' + session.slice(2).join(':') + 'Z'
+    : (await store.get(source, { includeBody: false })).modifiedAt
+  return { source, time, body: hit.body, chunk: hit.bestChunk }
+}
+
+export async function preferRecent(store, hits, terms) {
+  if (!hits.length) return hits
+  const first = hits[0]
+  const text = first.body.toLowerCase()
+  const matched = terms.filter(term => text.includes(term))
+  if (!matched.length) return hits
+
+  // A single generic word is only useful as a tie-breaker among the top three.
+  const collection = first.source.split('/')[2]
+  const candidates = matched.length === 1 ? hits.slice(1, 3) : hits.slice(1)
+  const missing = terms.filter(term => !matched.includes(term))
+  if (matched.length > 1 && missing.length) {
+    // Recover literal matches outside QMD's top 20 vectors, without another embedding.
+    const exact = await store.searchLex(matched.join(' '), { collection, limit: 20 })
+    const seen = new Set(hits.map(hit => hit.source))
+    for (const hit of exact) {
+      if (seen.has(hit.filepath)) continue
+      const span = excerpt(hit, terms).toLowerCase()
+      if (matched.every(term => span.includes(term)) && missing.some(term => span.includes(term))) {
+        candidates.push(await datedHit(store, hit))
+      }
+    }
+  }
+  let best = first
+  for (const hit of candidates) {
+    if (hit.source.split('/')[2] !== collection || Date.parse(hit.time) <= Date.parse(best.time)) continue
+    const body = hit.body.toLowerCase()
+    if (matched.every(term => body.includes(term))) best = hit
+  }
+  return best === first ? hits : [best, ...hits.filter(hit => hit !== best)]
+}
+
+// A rollout's opening lines usually describe the session, not the answer.
+function excerpt({ body, chunk }, terms) {
+  let best = (chunk || body).slice(0, 280)
+  let score = 0
+  for (const line of body.split('\n')) {
+    for (let start = 0; start < line.length; start += 140) {
+      const span = line.slice(start, start + 280)
+      const text = span.toLowerCase()
+      const count = terms.filter(term => text.includes(term)).length
+      if (count > score) {
+        best = span
+        score = count
+      }
+    }
+  }
+  return best
+}
+
 export async function search(store, query, collection) {
   const lex = { type: 'lex', query }
-  const options = { collection, rerank: false, limit: 3, chunkStrategy: 'regex' }
+  const options = { collection, limit: 20 }
   let hits
   let mode = 'hybrid'
   try {
-    hits = await store.search({ ...options, queries: [lex, { type: 'vec', query }] })
+    hits = await store.search({ ...options, rerank: false, chunkStrategy: 'regex', queries: [lex, { type: 'vec', query }] })
   } catch {
     mode = 'lex'
-    hits = await store.searchLex(query, { collection, limit: 3 })
+    hits = await store.searchLex(query, options)
   }
-  return { mode, results: hits.map(hit => ({
-    source: hit.file ?? hit.filepath,
-    excerpt: (hit.bestChunk || hit.body).slice(0, 280),
-  })) }
+  const dated = await Promise.all(hits.map(hit => datedHit(store, hit)))
+  const terms = keywords(query)
+  const ranked = await preferRecent(store, dated, terms)
+  const results = ranked.slice(0, 3).map(hit => ({
+    source: hit.source, date: hit.time.slice(0, 10), excerpt: excerpt(hit, terms),
+  }))
+  return { mode, results }
 }
 
 export async function read(store, source, offset = 0, limit = 2000) {

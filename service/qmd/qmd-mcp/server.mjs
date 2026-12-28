@@ -79,7 +79,7 @@ function tools() {
       }
     })
   }
-  tool('memory_search', '搜索历史对话摘要、笔记、人格记忆和其他已收录的 Markdown。默认搜索全部来源。最多返回三条，按相关性排序，可能有旧记录。核对现行规则时请换词查找后续修正。检索词会发送到硅基流动，请勿包含凭据。',
+  tool('memory_search', '搜索历史对话摘要、笔记、人格记忆和其他已收录的 Markdown。默认搜索全部来源。最多返回三条，优先展示相关的较新记录。核对现行规则时请留意来源日期及后续修正。检索词会发送到硅基流动，请勿包含凭据。',
     z.object({
       query: z.string().trim().min(1).max(500).regex(/^[^\r\n]+$/),
       collection: z.enum(Object.keys(folders)).optional(),
@@ -88,7 +88,7 @@ function tools() {
       stats.mode = result.mode
       return result
     })
-  tool('memory_get', '按 memory_search 返回的 source 分段读取已索引的个人记忆或笔记。用 next 作为下次 offset。',
+  tool('memory_get', '读取已索引的记忆或笔记。必填参数 source 直接使用 memory_search 返回的 qmd:// 地址。可选 offset、limit 按字符计，续读时把 next 传给 offset。',
     z.object({
       source: z.string().max(2048),
       offset: z.int().nonnegative().default(0),
