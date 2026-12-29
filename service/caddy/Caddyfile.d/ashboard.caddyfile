@@ -1,3 +1,4 @@
 ashboard.home.kokomi.site {
+	respond /metrics 404
 	reverse_proxy ashboard.docker:8000
 }
