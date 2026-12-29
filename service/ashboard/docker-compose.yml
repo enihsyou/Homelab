@@ -6,11 +6,9 @@ services:
     pull_policy: never
     container_name: ashboard
     restart: unless-stopped
-    env_file:
-      - path: .env
-        required: false
     environment:
       ASHBOARD_METRICS: "1"
+      MINIMAX_API_KEY:
     labels:
       service_repository: https://github.com/enihsyou/ashboard
       prometheus.scrape: "true"
