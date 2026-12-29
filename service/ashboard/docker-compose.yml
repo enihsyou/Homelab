@@ -2,10 +2,13 @@ name: ashboard
 
 services:
   ashboard:
-    image: ashboard
+    image: ghcr.io/enihsyou/ashboard:latest
     pull_policy: never
     container_name: ashboard
     restart: unless-stopped
+    env_file:
+      - path: ${HOME}/GitHub/ashboard/.env
+        required: false
     environment:
       ASHBOARD_METRICS: "1"
     labels:
