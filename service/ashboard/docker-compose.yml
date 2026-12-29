@@ -7,7 +7,7 @@ services:
     container_name: ashboard
     restart: unless-stopped
     env_file:
-      - path: ${HOME}/GitHub/ashboard/.env
+      - path: .env
         required: false
     environment:
       ASHBOARD_METRICS: "1"
