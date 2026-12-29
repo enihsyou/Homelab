@@ -6,8 +6,12 @@ services:
     pull_policy: never
     container_name: ashboard
     restart: unless-stopped
+    environment:
+      ASHBOARD_METRICS: "1"
     labels:
       service_repository: https://github.com/enihsyou/ashboard
+      prometheus.scrape: "true"
+      prometheus.port: "8000"
     volumes:
       - ashboard_data:/data
     networks:
