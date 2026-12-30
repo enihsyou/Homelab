@@ -21,12 +21,22 @@
 		format console {
 			time_local
 		}
+		sampling {
+			interval 60s
+			first 3
+			thereafter 100
+		}
 	}
 	log dynamic_dns {
 		include dynamic_dns
 		level WARN
 		format console {
 			time_local
+		}
+		sampling {
+			interval 60s
+			first 3
+			thereafter 100
 		}
 	}
 }
