@@ -17,6 +17,14 @@
 	}
 	# Caddy runtime log
 	log {
+		exclude dynamic_dns
+		format console {
+			time_local
+		}
+	}
+	log dynamic_dns {
+		include dynamic_dns
+		level WARN
 		format console {
 			time_local
 		}
