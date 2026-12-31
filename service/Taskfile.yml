@@ -1,6 +1,20 @@
 version: "3"
 
 tasks:
+  mirror-speed:
+    desc: Benchmark Docker Hub and GHCR mirrors on the Docker host
+    summary: |
+      Requires python:3.12-slim-bookworm on the Linux Docker host.
+      Screen public mirrors from status.anye.xyz, then time five serial downloads
+      per passing mirror and wget.la. Each download has a 20 second limit.
+      Pass explicit mirrors to skip screening.
+
+      task mirror-speed
+      task mirror-speed -- --registry hub --rounds 3 wget.la docker.m.daocloud.io
+      task mirror-speed -- --registry ghcr wget.la/ghcr.io ghcr.nju.edu.cn
+    cmds:
+      - docker run --rm -i --pull=never --network host python:3.12-slim-bookworm python -u - {{.CLI_ARGS}} < mirror-speed.py
+
   pull-image:
     internal: true
     requires:
