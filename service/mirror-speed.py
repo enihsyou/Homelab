@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import signal
 from concurrent.futures import ProcessPoolExecutor
@@ -44,7 +45,8 @@ def fetch(url, token=None, limit=1024 * 1024):
 
 def candidates(registry):
     entries = json.loads(fetch(f"https://status.anye.xyz/status/{registry}"))
-    yield "wget.la/ghcr.io" if registry == "ghcr" else "wget.la"
+    if configured := os.getenv(f"{registry.upper()}_MIRRORS"):
+        yield configured.split()[0]
     for entry in entries:
         if entry["access"] != "public" or entry["official"] or not entry["selectable"]:
             continue
