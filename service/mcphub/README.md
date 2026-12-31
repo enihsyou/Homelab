@@ -19,11 +19,10 @@ Shared 的工具发现和选用规则统一维护在 dotfiles 全局 `AGENTS.md`
 | 固定搜索 | `parallel-web_search` | 围绕同一研究目标组合多个检索词 |
 | 按需阅读 | `exa-web_fetch_exa` | 批量读取 Markdown，长文按返回的 `offset` 续读 |
 | 按需摘录 | `parallel-web_fetch` | 用 `objective` 定位长文中的证据，隐藏 `full_content` 避免整篇进入上下文 |
-| 按需识图 | `minimax-understand_image` | 给缺少视觉能力的客户端提供图片理解和 OCR |
 
 五家提取工具都能读出 Docker Compose 启动顺序文档和中文 Promise 教程的关键内容。测试 RFC 9110 时，Exa 能续读，Parallel 能按问题找到 404 的定义，全文模式则返回约 47.6 万字符。Tavily 和 TinyFish 没命中目标章节，Firecrawl 超时。这组样本只覆盖公开技术文档。
 
-- 2026-12-31 在 MCPHub 禁用了 TinyFish 上游和 MiniMax 的 `web_search`，保留 MiniMax 识图和 OCR。此前 Shared 已排除这两项。MiniMax 搜索在 12 月 18–21 日的 32 次调用中超时 8 次。
+- 2026-12-31 在 MCPHub 停用 TinyFish 和 MiniMax 上游，保留配置。MiniMax 搜索在 12 月 18–21 日的 32 次调用中超时 8 次，识图工具在 12 月 26 日 14:02 至 31 日 18:11 的日志中没有调用记录。
 - Firecrawl 保留上游配置，未加入 Shared。需要选择器、截图或复杂页面抓取时，用实际目标页复测再启用。
 - Parallel 已改用 OAuth。核对调用记录时先看 Run History，再到 Billing → Usage 核对费用。本次实测搜索返回 1 次用量，费用为 0 美元。
 
