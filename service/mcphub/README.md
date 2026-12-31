@@ -49,7 +49,7 @@ Shared 的工具发现和选用规则统一维护在 dotfiles 全局 `AGENTS.md`
 
 AI 在本仓库管理 MCPHub 时，可用 `admin` 和本地 `.env` 的 `ADMIN_PASSWORD` 向 `https://mcphub.home.kokomi.site/api/auth/login` 发送 POST 请求（JSON 字段 `username`、`password`），将返回的 `token` 放入后续请求的 `x-auth-token` 头。用 `/api/groups` 管理分组，`/api/servers` 管理上游，`/api/auth/keys` 管理客户端令牌。登录令牌只保留在内存中，避免输出凭据或完整响应。
 
-日常运行 `task up`。更新时运行 `task pull`，从 `docker.sparkcr.cn` 拉取 MCPHub 和 pgvector，分别重标记为 `samanhappy/mcphub:latest` 和 `pgvector/pgvector:pg17` 后更新容器。
+日常运行 `task up`。更新时运行 `task pull`，通过 [共享拉取任务](../Taskfile.yml) 拉取 MCPHub 和 pgvector，分别重标记为 `samanhappy/mcphub:latest` 和 `pgvector/pgvector:pg17` 后更新容器。
 
 技能由客户端通过 Skillshare 分发。`shared` 使用默认的 `native` 模式，无额外的技能发现指令。
 

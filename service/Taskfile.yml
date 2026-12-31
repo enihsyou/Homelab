@@ -9,9 +9,9 @@ tasks:
       - |
         for image in {{.IMAGES}}; do
           case "$image" in
-            ghcr.io/*|ghcr.nju.edu.cn/*) mirror="ghcr.sparkcr.cn/${image#*/}" ;;
-            */*) mirror="docker.sparkcr.cn/$image" ;;
-            *) mirror="docker.sparkcr.cn/library/$image" ;;
+            ghcr.io/*|ghcr.nju.edu.cn/*) mirror="wget.la/ghcr.io/${image#*/}" ;;
+            */*) mirror="wget.la/$image" ;;
+            *) mirror="wget.la/library/$image" ;;
           esac
           docker pull "$mirror"
           docker tag "$mirror" "$image"
