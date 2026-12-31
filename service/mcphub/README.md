@@ -23,8 +23,9 @@ Shared 的工具发现和选用规则统一维护在 dotfiles 全局 `AGENTS.md`
 
 五家提取工具都能读出 Docker Compose 启动顺序文档和中文 Promise 教程的关键内容。测试 RFC 9110 时，Exa 能续读，Parallel 能按问题找到 404 的定义，全文模式则返回约 47.6 万字符。Tavily 和 TinyFish 没命中目标章节，Firecrawl 超时。这组样本只覆盖公开技术文档。
 
-- TinyFish 和 Firecrawl 移出分组，保留上游配置。需要选择器、截图或复杂页面抓取时，用实际目标页复测再启用。常规提取需要备用渠道时再考虑 Tavily Extract。
-- MiniMax 搜索在 12 月 18–21 日的 32 次调用中超时 8 次。需要备用搜索时先复测稳定性。
+- 2026-12-31 在 MCPHub 禁用了 TinyFish 上游和 MiniMax 的 `web_search`，保留 MiniMax 识图和 OCR。此前 Shared 已排除这两项。MiniMax 搜索在 12 月 18–21 日的 32 次调用中超时 8 次。
+- Firecrawl 保留上游配置，未加入 Shared。需要选择器、截图或复杂页面抓取时，用实际目标页复测再启用。
+- Parallel 已改用 OAuth。核对调用记录时先看 Run History，再到 Billing → Usage 核对费用。本次实测搜索返回 1 次用量，费用为 0 美元。
 
 ### 行情与监控
 
