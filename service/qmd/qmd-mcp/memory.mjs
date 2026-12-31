@@ -20,6 +20,31 @@ export async function openIndex(dbPath, folders, embed = model) {
   } })
 }
 
+export function recent(store, { collection, since, until, by = 'indexed', limit = 10 } = {}) {
+  const start = since ? Date.parse(since + 'T00:00:00+08:00') : -Infinity
+  const end = until ? Date.parse(until + 'T23:59:59.999+08:00') : Infinity
+  if (start > end) throw new Error('invalid_range')
+
+  // QMD retains the path creation time when a file changes, and shares content across paths.
+  const rows = store.internal.db.prepare(`
+    SELECT 'qmd://' || d.collection || '/' || d.path AS source, d.title,
+           max(d.created_at, c.created_at) AS indexedAt, d.modified_at AS modifiedAt
+    FROM documents d JOIN content c USING (hash)
+    WHERE d.active = 1 AND (? IS NULL OR d.collection = ?)
+    ORDER BY source
+  `).all(collection ?? null, collection ?? null)
+
+  const matches = []
+  for (const { source, title, indexedAt, modifiedAt } of rows) {
+    const activityAt = sessionTime(source) ?? modifiedAt
+    const time = Date.parse(by === 'indexed' ? indexedAt : activityAt)
+    if (time >= start && time <= end) matches.push({ source, title, indexedAt, activityAt, time })
+  }
+  matches.sort((a, b) => b.time - a.time || Date.parse(b.activityAt) - Date.parse(a.activityAt))
+  const results = matches.slice(0, limit).map(({ time, ...entry }) => entry)
+  return { by, total: matches.length, results }
+}
+
 export async function ready(store, name, { path, id, include }, rest) {
   for (const dir of [path, path + '/.stfolder']) {
     if (!(await lstat(dir)).isDirectory()) return 'missing_marker'
@@ -59,12 +84,15 @@ function keywords(query) {
   return [...terms]
 }
 
-async function datedHit(store, hit) {
-  const source = hit.file ?? hit.filepath
+function sessionTime(source) {
   // Codex can regenerate all summaries together. Their mtimes then describe the batch.
   const session = source.match(/^qmd:\/\/codex-[^/]+\/(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-/)
-  const time = session ? session[1] + 'T' + session.slice(2).join(':') + 'Z'
-    : (await store.get(source, { includeBody: false })).modifiedAt
+  if (session) return session[1] + 'T' + session.slice(2).join(':') + '.000Z'
+}
+
+async function datedHit(store, hit) {
+  const source = hit.file ?? hit.filepath
+  const time = sessionTime(source) ?? (await store.get(source, { includeBody: false })).modifiedAt
   return { source, time, body: hit.body, chunk: hit.bestChunk }
 }
 

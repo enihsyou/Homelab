@@ -1,9 +1,10 @@
 # QMD 私有检索
 
-在 [MCPHub](../mcphub/README.md) 的私有 `shared` 分组中固定展示两个工具，可直接调用。
+在 [MCPHub](../mcphub/README.md) 的私有 `shared` 分组中提供三个只读工具。
 
 - `qmd-memory_search` 只需一行 `query`，默认搜索全部记忆，返回最多 3 条摘录、日期和来源。用可选的 `collection` 限定集合。
-- `qmd-memory_get` 接收搜索结果中的 `source`，可跨设备读取最近一次入库的正文，无需本机路径。默认返回 2,000 个字符，最多 4,000 个，续读时将 `next` 原样传给 `offset`。读取不调用模型。
+- `qmd-memory_recent` 无需关键词，按时间倒序列出有效文档。可指定 `collection`、`since`、`until`（北京时间 YYYY-MM-DD，含首尾两天）和 `limit`（默认 10，最多 50）。`total` 为截取前的匹配数。查最近收录用默认 `by=indexed`，查某天的工作用 `by=activity`。返回时间为 UTC，后者取 Codex 文件名里的会话时间或其他文档的修改时间。入库时间取路径和当前内容首次入库时间中较晚者，复用已存在的内容时无法还原每次改写的时间。只读本地索引。
+- `qmd-memory_get` 接收上述结果中的 `source`，可跨设备读取最近一次入库的正文，无需本机路径。默认返回 2,000 个字符，最多 4,000 个，续读时将 `next` 原样传给 `offset`。读取不调用模型。
 
 ```text
 MacBook Pro               Windows
@@ -96,7 +97,7 @@ task folder -- share Projects '<DEVICE_ID>'
 1. 复制 [.env.example](.env.example) 为 `.env`，填写 Docker 主机的局域网地址和笔记库的 Syncthing Folder ID。确认当前 Docker context 指向目标主机，依次运行 `task images`、`task test` 和 `task init`。
 2. 将硅基流动专用密钥通过标准输入交给 `task key`，再运行 `task up`。密钥保存在外部卷 `qmd_index` 中。轮换时重新注入并执行 `docker compose restart qmd`。
 3. 用 `docker exec qmd-sync syncthing cli show system` 核对设备，按上表配对并逐个运行 `task folder -- share 集合名 设备ID`，再从源端共享。运行 `task refresh` 手动更新，用 `docker compose logs qmd` 查看各集合的处理结果。
-4. 将 MCPHub 接入 `qmd_mcp` 网络，添加私有 Streamable HTTP 上游 `qmd`，地址为 `http://qmd:8181/mcp`。在私有 `shared` 分组只选 `memory_search` 和 `memory_get`，同时将两者固定展示。
+4. 将 MCPHub 接入 `qmd_mcp` 网络，添加私有 Streamable HTTP 上游 `qmd`，地址为 `http://qmd:8181/mcp`。在私有 `shared` 分组固定展示 `memory_search` 和 `memory_get`，按需发现 `memory_recent`。
 
 更新镜像用 `task pull`，部署本地改动用 `task up`。若只修改了 Syncthing 启动脚本或忽略规则，部署后执行 `docker compose restart syncthing` 让它重新加载。
 

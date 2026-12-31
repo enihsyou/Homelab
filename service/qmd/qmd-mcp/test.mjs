@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, rename, unlink, writeFile, utimes, symlink } from 'node:fs/promises'
 import { once } from 'node:events'
-import { openIndex, preferRecent, read, ready, search, update } from './memory.mjs'
+import { openIndex, preferRecent, read, recent, ready, search, update } from './memory.mjs'
 import { changedCollections } from './syncthing.mjs'
 import { foldersFrom } from './folders.mjs'
 
@@ -96,9 +96,18 @@ try {
   const correctionHit = (await search(store, '行情 延迟 周末', 'trial')).results[0]
   assert.equal(correctionHit.date, '2026-01-06')
   assert.match(correctionHit.excerpt, /两分钟/)
+  const today = { by: 'activity', since: '2026-01-06', until: '2026-01-06' }
+  const beforeRecent = calls.length
+  const [entry] = recent(store, today).results
+  assert.equal(entry.source, correctionHit.source)
+  assert.equal(entry.activityAt, '2026-01-06T00:00:00.000Z')
+  assert.equal(recent(store, { until: '2000-01-01' }).total, 0)
+  assert.throws(() => recent(store, { ...today, since: '2026-01-07' }), /invalid_range/)
+  assert.equal(calls.length, beforeRecent)
   await unlink(correction)
   await scan()
 
+  assert.equal(recent(store, today).total, 0)
   await writeFile(original, 'beforeword https://example.org 192.168.1.1')
   await symlink(original, path + '/link.md')
   assert.equal((await scan()).indexed, 1)
@@ -195,6 +204,24 @@ try {
   await store.embed({ collection: 'Project' })
   assert.equal((await read(store, 'qmd://Project/notes/example.md')).text, 'projectword')
   await assert.rejects(read(store, 'qmd://Project/other.md'))
+  const page = recent(store, { collection: 'Persona', limit: 2 })
+  assert.equal(page.total, memories.length)
+  assert.equal(page.results.length, 2)
+  assert.ok(page.results[0].indexedAt >= page.results[1].indexedAt)
+  assert.match((await read(store, page.results[0].source)).text, /^personaword/)
+
+  const codex = await openIndex('/tmp/codex.sqlite', { 'codex-mac': folder })
+  for (const time of ['15-59-59', '16-00-00']) {
+    await writeFile(path + '/2026-01-05T' + time + '-summary.md', '# Session')
+  }
+  await update(codex, 'codex-mac')
+  const sessions = recent(codex, today)
+  assert.equal(sessions.total, 1)
+  assert.equal(sessions.results[0].activityAt, '2026-01-05T16:00:00.000Z')
+  const latest = recent(codex, { limit: 1 })
+  assert.equal(latest.total, 2)
+  assert.equal(latest.results[0].source, sessions.results[0].source)
+  await codex.close()
   console.log('PASS', { requests: calls.length, staleVectorsRemoved: result.staleVectorsRemoved })
 } finally {
   api.close()

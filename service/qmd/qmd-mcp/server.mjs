@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { openIndex, read, ready, search, update, model } from './memory.mjs'
+import { openIndex, read, recent, ready, search, update, model } from './memory.mjs'
 import manifest from './folders.json' with { type: 'json' }
 import { foldersFrom } from './folders.mjs'
 import { rest, watch } from './syncthing.mjs'
@@ -88,7 +88,15 @@ function tools() {
       stats.mode = result.mode
       return result
     })
-  tool('memory_get', '读取已索引的记忆或笔记。必填参数 source 直接使用 memory_search 返回的 qmd:// 地址。可选 offset、limit 按字符计，续读时把 next 传给 offset。',
+  tool('memory_recent', '按时间列出最近收录或更新的记忆，无需关键词。by 默认 indexed（入库时间），activity 按 Codex 会话时间或笔记修改时间。since、until 为北京时间日期，含首尾两天。可按 collection 筛选。返回 UTC 时间、标题和 source。只查本地索引。',
+    z.object({
+      collection: z.enum(Object.keys(folders)).optional(),
+      by: z.enum(['indexed', 'activity']).default('indexed'),
+      since: z.iso.date().optional(),
+      until: z.iso.date().optional(),
+      limit: z.int().min(1).max(50).default(10),
+    }), args => recent(store, args))
+  tool('memory_get', '读取已索引的记忆或笔记。必填参数 source 直接使用 memory_search 或 memory_recent 返回的 qmd:// 地址。可选 offset、limit 按字符计，续读时把 next 传给 offset。',
     z.object({
       source: z.string().max(2048),
       offset: z.int().nonnegative().default(0),
