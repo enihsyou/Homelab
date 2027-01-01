@@ -4,6 +4,7 @@
   * Antigravity: /v8/management/requests/api-call -> retrieveUserQuotaSummary
   * MiniMax: /v8/management/plugins/<id>/quota
 
+GET /api/all adds Codex and GitHub Copilot, independent of dashboard settings.
 GET /quota returns T3 Code's HTTP quota source payload ({version: 1, accounts: [...]}).
 GET / serves a browser dashboard, and GET /healthz reports liveness.
 Standard library only. Provide the hub management key through CPA_MANAGEMENT_KEY.
@@ -35,6 +36,7 @@ QUOTA_HOSTS = (
     "https://cloudcode-pa.googleapis.com",
 )
 QUOTA_PATH = "/v1internal:retrieveUserQuotaSummary"
+DEFAULT_COPILOT_API_URL = "https://api.github.com/copilot_internal/user"
 DEFAULT_CONFIG_PATH = "/data/config.json"
 DEFAULT_CACHE_TTL_SECONDS = 300.0
 MAX_CONFIG_BODY = 256 * 1024
@@ -112,16 +114,14 @@ def read_json(
         with _OPENER.open(request, timeout=timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as error:
-        detail = error.read(300).decode("utf-8", "replace").strip()
-        suffix = f": {detail}" if detail else ""
-        raise BridgeError(f"{url} returned HTTP {error.code}{suffix}") from error
+        error.close()
+        raise BridgeError(f"upstream returned HTTP {error.code}") from error
     except (urllib.error.URLError, TimeoutError, OSError) as error:
-        reason = getattr(error, "reason", error)
-        raise BridgeError(f"{url} request failed: {reason}") from error
+        raise BridgeError("upstream request failed") from error
     try:
         return json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise BridgeError(f"{url} returned invalid JSON") from error
+        raise BridgeError("upstream returned invalid JSON") from error
 
 
 class CliproxyApi:
@@ -130,10 +130,12 @@ class CliproxyApi:
         base_url: str,
         management_key: str,
         timeout: float = 4.0,
+        copilot_api_url: str = DEFAULT_COPILOT_API_URL,
     ) -> None:
         self.base_url = normalize_base_url(base_url)
         self.management_key = management_key
         self.timeout = timeout
+        self.copilot_api_url = copilot_api_url
 
     def _management(self, path: str, body: Any = None) -> Any:
         url = f"{self.base_url}/v8/management/{path}"
@@ -165,11 +167,56 @@ class CliproxyApi:
             },
             "data": json.dumps(body, separators=(",", ":")),
         }
+        return self._api_call(payload)
+
+    def codex_usage(self, account: dict[str, Any]) -> Any:
+        headers = {
+            "Authorization": "Bearer $TOKEN$",
+            "Accept": "application/json",
+            "User-Agent": "codex_cli_rs/0.76.0",
+        }
+        claims = account.get("id_token")
+        account_id = (
+            claims.get("chatgpt_account_id") if isinstance(claims, dict) else None
+        )
+        account_id = account_id or account.get("account_id")
+        if account_id:
+            headers["Chatgpt-Account-Id"] = account_id
+        return self._api_call(
+            {
+                "auth_index": account["auth_index"],
+                "method": "GET",
+                "url": "https://chatgpt.com/backend-api/wham/usage",
+                "header": headers,
+            }
+        )
+
+    def copilot_user(self, filename: str) -> Any:
+        query = urllib.parse.urlencode({"name": filename})
+        auth = self._management(f"credentials/download?{query}")
+        metadata = auth.get("metadata") or {}
+        token = auth.get("refresh_token") or metadata.get("refresh_token")
+        if not isinstance(token, str) or not token.strip():
+            raise BridgeError("missing Copilot refresh token")
+        return read_json(
+            self.copilot_api_url,
+            timeout=self.timeout,
+            headers={
+                "Authorization": f"token {token.strip()}",
+                "Accept": "application/json",
+                "User-Agent": "copilot/1.0.117 (win32 v24.22.3) term/unknown",
+                "Editor-Version": "copilot-cli/1.0.117",
+            },
+        )
+
+    def _api_call(self, payload: dict[str, Any]) -> Any:
         result = self._management("requests/api-call", payload)
         if not isinstance(result, dict):
             raise BridgeError("hub api-call response is not an object")
         status = result.get("status_code")
-        if not isinstance(status, int) or not 200 <= status < 300:
+        if not isinstance(status, int):
+            raise BridgeError("invalid upstream status")
+        if not 200 <= status < 300:
             raise BridgeError(f"upstream quota request returned HTTP {status}")
         raw_body = result.get("body")
         if not isinstance(raw_body, str):
@@ -276,6 +323,19 @@ def antigravity_window_sort_key(window: dict[str, Any]) -> tuple[int, str, int, 
     return (rank, key, KIND_ORDER.get(window["kind"], 9), bucket_id)
 
 
+INTERVALS = {18000: "5h", 86400: "1d", 604800: "1w", 2592000: "30d"}
+INTERVAL_KINDS = {"5h": "session", "1w": "weekly", "30d": "monthly"}
+WINDOW_SUFFIX = re.compile(r"-(5h|weekly|monthly|daily|1w|30d|1d|[0-9]+s)$", re.IGNORECASE)
+
+
+def interval_name(name: str) -> str:
+    name = name.lower()
+    if re.fullmatch(r"[0-9]+s?", name):
+        seconds = int(name.removesuffix("s"))
+        return INTERVALS.get(seconds, f"{seconds}s")
+    return {"weekly": "1w", "daily": "1d", "monthly": "30d"}.get(name, name or "other")
+
+
 def antigravity_windows(summary: Any, requested_at: datetime) -> list[dict[str, Any]]:
     windows: dict[str, dict[str, Any]] = {}
     for group_name, buckets in iter_summary_groups(summary):
@@ -313,8 +373,13 @@ def antigravity_windows(summary: Any, requested_at: datetime) -> list[dict[str, 
             reset = parse_iso(first_present(bucket, "resetTime", "reset_time"))
             reset = untouched_reset(reset, fraction, bucket, requested_at, duration_mins)
 
+            suffix = WINDOW_SUFFIX.search(bucket_id)
+            interval = window_name or (suffix[1] if suffix else "other")
             window: dict[str, Any] = {
                 "id": bucket_id,
+                "model": group_name or WINDOW_SUFFIX.sub("", bucket_id),
+                "interval": interval_name(interval),
+                "remainingRatio": fraction,
                 "kind": kind,
                 "label": label,
                 "usedPercent": used_percent(fraction),
@@ -376,6 +441,9 @@ def hub_quota_windows(
 
             window: dict[str, Any] = {
                 "id": window_id,
+                "model": group_name or provider_label,
+                "interval": interval_name(key),
+                "remainingRatio": fraction,
                 "kind": kind,
                 "label": label,
                 "usedPercent": used_percent(fraction),
@@ -543,6 +611,8 @@ def read_plugin_quota_account(
         raise BridgeError(f"{account_id}: auth file has no auth_index")
     provider = str(account.get("provider") or "").strip().lower()
     requested_at = datetime.now(timezone.utc)
+    if not account.get("quota_plugin_id"):
+        raise BridgeError("missing quota plugin id")
     quota = client.quota_fetch(account["quota_plugin_id"], auth_index)
     windows = hub_quota_windows(quota, provider, requested_at)
     if not windows:
@@ -552,6 +622,125 @@ def read_plugin_quota_account(
         "label": account_label(account, account.get("email"), account.get("label")),
         "providerInstanceId": provider,
         "windows": windows,
+    }
+
+
+def parse_reset(value: Any) -> datetime | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return parse_iso(value)
+    try:
+        return datetime.fromtimestamp(value, timezone.utc) if value > 0 else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def quota_window(
+    window_id: str,
+    label: str,
+    model: str,
+    interval: str,
+    remaining: float,
+    reset: datetime | None,
+) -> dict[str, Any]:
+    ratio = max(0.0, min(1.0, remaining))
+    window = {
+        "id": window_id,
+        "kind": INTERVAL_KINDS.get(interval, "other"),
+        "label": label,
+        "model": model,
+        "interval": interval,
+        "remainingRatio": ratio,
+        "usedPercent": used_percent(ratio),
+    }
+    if reset:
+        window["resetsAt"] = format_iso(reset)
+    return window
+
+
+def read_codex_account(client: CliproxyApi, account: dict[str, Any]) -> dict[str, Any]:
+    usage = client.codex_usage(account)
+    limits = usage.get("rate_limit") or {}
+    plan = str(usage.get("plan_type") or "codex")
+    windows = []
+    for key in ("primary_window", "secondary_window"):
+        limit = limits.get(key)
+        if not isinstance(limit, dict):
+            continue
+        used = limit.get("used_percent")
+        seconds = limit.get("limit_window_seconds")
+        if type(used) not in (int, float) or type(seconds) is not int:
+            continue
+        interval = INTERVALS.get(seconds, f"{seconds}s")
+        windows.append(
+            quota_window(
+                f"codex-{key.removesuffix('_window')}",
+                f"{plan} · {interval}",
+                plan,
+                interval,
+                (100 - used) / 100,
+                parse_reset(limit.get("reset_at")),
+            )
+        )
+    if not windows:
+        raise BridgeError("no Codex quota windows")
+    return {"windows": windows}
+
+
+COPILOT_LABELS = {
+    "premium_interactions": "Premium requests",
+    "chat": "Chat",
+    "completions": "Completions",
+}
+
+
+def copilot_windows(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    reset = parse_reset(payload.get("quota_reset_date")) or parse_reset(
+        payload.get("quota_reset_at")
+    )
+    snapshots = payload.get("quota_snapshots") or {}
+    windows = []
+    for name in dict.fromkeys([*COPILOT_LABELS, *snapshots]):
+        snapshot = snapshots.get(name)
+        if not isinstance(snapshot, dict) or snapshot.get("unlimited") is True:
+            continue
+        if snapshot.get("has_quota") is False:
+            continue
+        percent = snapshot.get("percent_remaining")
+        if type(percent) in (int, float):
+            remaining = percent / 100
+        else:
+            left, total = snapshot.get("remaining"), snapshot.get("entitlement")
+            if (
+                type(left) not in (int, float)
+                or type(total) not in (int, float)
+                or total <= 0
+            ):
+                continue
+            remaining = left / total
+        model = COPILOT_LABELS.get(name, name.replace("_", " ").title())
+        windows.append(
+            quota_window(
+                f"copilot-{window_slug(name, len(windows) + 1)}",
+                f"Copilot · {model}",
+                model,
+                "30d" if reset else "other",
+                remaining,
+                reset,
+            )
+        )
+    return windows
+
+
+def read_copilot_account(
+    client: CliproxyApi, account: dict[str, Any]
+) -> dict[str, Any]:
+    payload = client.copilot_user(account.get("name") or account_identity(account))
+    windows = copilot_windows(payload)
+    if not windows:
+        raise BridgeError("no finite Copilot quota")
+    return {
+        "windows": windows,
+        "login": payload.get("username") or payload.get("login"),
     }
 
 
@@ -597,8 +786,14 @@ def provider_label(provider: str) -> str:
     )
 
 
-def discover_bridgeable(client: CliproxyApi) -> list[tuple[dict[str, Any], Adapter]]:
-    files = client.auth_files()
+def discover_bridgeable(
+    files: list[Any], *, all_providers: bool = False
+) -> list[tuple[dict[str, Any], Adapter]]:
+    extra = {
+        "minimax": read_plugin_quota_account,
+        "codex": read_codex_account,
+        "copilot": read_copilot_account,
+    }
     jobs: list[tuple[dict[str, Any], Adapter]] = []
     for account in files:
         if not isinstance(account, dict) or account.get("disabled") is True:
@@ -606,6 +801,11 @@ def discover_bridgeable(client: CliproxyApi) -> list[tuple[dict[str, Any], Adapt
         if not account_identity(account):
             continue
         adapter = adapter_for(account)
+        if all_providers:
+            if account.get("status", "active") != "active":
+                continue
+            provider = str(account.get("provider") or "").strip().lower()
+            adapter = adapter or extra.get(provider)
         if adapter is None:
             continue
         jobs.append((account, adapter))
@@ -641,9 +841,21 @@ def read_candidates(
             try:
                 entries.append((account, future.result()))
             except BridgeError as error:
-                name = account.get("name") or account.get("id") or "account"
-                log(f"skipping {name}: {error}")
+                entries.append((account, {"error": str(error)}))
+            except Exception:  # noqa: BLE001
+                # Transport exceptions can include the raw Authorization header.
+                entries.append((account, {"error": "quota request failed"}))
     return entries
+
+
+def successful_entries(entries):
+    successful = []
+    for account, result in entries:
+        if "error" in result:
+            log(f"skipping {account_identity(account)}: {result['error']}")
+            continue
+        successful.append((account, result))
+    return successful
 
 
 def config_overrides(saved: dict[str, Any] | None) -> dict[str, str]:
@@ -663,50 +875,85 @@ class QuotaCache:
         self.ttl_seconds = max(0.0, float(ttl_seconds))
         self._clock = clock
         self._lock = threading.Lock()
-        self._jobs: list[tuple[dict[str, Any], Callable[..., dict[str, Any]]]] | None = None
-        self._jobs_at: float = 0.0
-        self._entries: dict[str, tuple[tuple[dict[str, Any], dict[str, Any]], float]] = {}
+        self._files: list[Any] | None = None
+        self._files_error = ""
+        self._files_at = 0.0
+        self._entries: dict[tuple[str, Adapter], tuple[dict[str, Any], float]] = {}
 
-    def discover(
-        self, client: CliproxyApi
-    ) -> list[tuple[dict[str, Any], Callable[..., dict[str, Any]]]]:
-        if self.ttl_seconds <= 0:
-            return discover_bridgeable(client)
+    def discover(self, client: CliproxyApi, *, all_providers: bool = False):
         with self._lock:
-            now = self._clock()
-            if self._jobs is not None and (now - self._jobs_at) < self.ttl_seconds:
-                return list(self._jobs)
-            jobs = discover_bridgeable(client)
-            self._jobs = list(jobs)
-            self._jobs_at = self._clock()
-            return jobs
+            if self._files is None or self._clock() - self._files_at >= self.ttl_seconds:
+                try:
+                    self._files = client.auth_files()
+                    self._files_error = ""
+                except BridgeError as error:
+                    self._files = []
+                    self._files_error = str(error)
+                self._files_at = self._clock()
+            if self._files_error:
+                raise BridgeError(self._files_error)
+            return discover_bridgeable(self._files, all_providers=all_providers)
 
     def read(
         self,
         client: CliproxyApi,
-        jobs: list[tuple[dict[str, Any], Callable[..., dict[str, Any]]]],
+        jobs: list[tuple[dict[str, Any], Adapter]],
     ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
         if self.ttl_seconds <= 0:
             return read_candidates(client, jobs)
         with self._lock:
             now = self._clock()
-            results: list[tuple[dict[str, Any], dict[str, Any]]] = []
-            missing: list[tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = []
+            missing = {}
             for account, adapter in jobs:
-                key = account_identity(account)
+                key = (account_identity(account), adapter)
                 cached = self._entries.get(key)
-                if cached is not None and (now - cached[1]) < self.ttl_seconds:
-                    results.append(cached[0])
-                else:
-                    missing.append((account, adapter))
+                if cached is None or now - cached[1] >= self.ttl_seconds:
+                    missing[key] = (account, adapter)
             if missing:
-                fresh = read_candidates(client, missing)
+                fresh = read_candidates(client, list(missing.values()))
                 fetched_at = self._clock()
-                for entry in fresh:
-                    key = account_identity(entry[0])
-                    self._entries[key] = (entry, fetched_at)
-                    results.append(entry)
-            return results
+                for key, (_, result) in zip(missing, fresh, strict=True):
+                    self._entries[key] = (result, fetched_at)
+            return [
+                (account, self._entries[account_identity(account), adapter][0])
+                for account, adapter in jobs
+            ]
+
+
+def collect_all(client: CliproxyApi, cache: QuotaCache) -> dict[str, Any]:
+    jobs = cache.discover(client, all_providers=True)
+    accounts, errors = [], []
+    for account, result in cache.read(client, jobs):
+        provider = account["provider"].strip().lower()
+        identity = {"id": account_identity(account), "provider": provider}
+        if "error" in result:
+            errors.append({**identity, "error": result["error"]})
+            continue
+        login = None
+        if provider == "copilot":
+            login = (
+                account.get("username") or account.get("login") or result.get("login")
+            )
+        name = account_label(
+            account,
+            account.get("email"),
+            account.get("label"),
+            login,
+            str(account.get("name") or "").removesuffix(".json"),
+        )
+        windows = [
+            {**window, "kind": INTERVAL_KINDS.get(window["interval"], window["kind"])}
+            for window in result["windows"]
+        ]
+        accounts.append(
+            {**identity, "account": name, "label": name, "windows": windows}
+        )
+    return {
+        "version": 1,
+        "cacheTtlSeconds": cache.ttl_seconds,
+        "accounts": accounts,
+        "errors": errors,
+    }
 
 
 def collect_accounts(
@@ -719,7 +966,7 @@ def collect_accounts(
     overrides = config_overrides(saved)
     hidden_windows = set(saved["hiddenWindows"]) if saved is not None else set()
 
-    jobs = cache.discover(client) if cache is not None else discover_bridgeable(client)
+    jobs = cache.discover(client) if cache is not None else discover_bridgeable(client.auth_files())
     if not jobs:
         log("hub listed no bridgeable accounts")
         return {"version": 1, "accounts": []}
@@ -748,6 +995,7 @@ def collect_accounts(
         return {"version": 1, "accounts": []}
 
     entries = cache.read(client, jobs) if cache is not None else read_candidates(client, jobs)
+    entries = successful_entries(entries)
     entries.sort(
         key=lambda entry: (
             order_index.get(str(entry[1].get("id") or ""), len(order_index)),
@@ -759,7 +1007,11 @@ def collect_accounts(
     for _, result in entries:
         raw_provider = str(result.get("providerInstanceId") or "")
         windows = [
-            window
+            {
+                key: window[key]
+                for key in ("id", "kind", "label", "usedPercent", "resetsAt")
+                if key in window
+            }
             for window in result.get("windows", [])
             if window.get("id") not in hidden_windows
         ]
@@ -786,7 +1038,7 @@ def build_state(
     overrides = config_overrides(saved)
     hidden_windows = set(saved["hiddenWindows"]) if saved is not None else set()
 
-    jobs = cache.discover(client) if cache is not None else discover_bridgeable(client)
+    jobs = cache.discover(client) if cache is not None else discover_bridgeable(client.auth_files())
     default_ids = top_priority_per_provider(jobs) if saved is None else set()
     entries = cache.read(client, jobs) if cache is not None else read_candidates(client, jobs)
 
@@ -797,6 +1049,7 @@ def build_state(
             saved_order[entry["id"]] = index
             saved_enabled[entry["id"]] = entry["enabled"]
 
+    entries = successful_entries(entries)
     entries.sort(
         key=lambda entry: (
             saved_order.get(str(entry[1].get("id") or ""), len(saved_order)),
@@ -931,21 +1184,24 @@ def make_handler(
             if path in ("/", "/dashboard"):
                 self._send(200, dashboard, "text/html; charset=utf-8")
                 return
-            if path == "/api/state":
+            if path in ("/api/state", "/api/all"):
                 if not self._authorized():
                     self._send_json(401, {"error": "unauthorized"})
                     return
                 try:
-                    payload = build_state(client, store, cache)
+                    if path == "/api/all":
+                        payload = collect_all(client, cache)
+                    else:
+                        payload = build_state(client, store, cache)
                 except BridgeError as error:
                     log(f"state read failed: {error}")
                     self._send_json(502, {"error": str(error)})
                     return
-                except Exception as error:  # noqa: BLE001
-                    log(f"state read failed unexpectedly: {error!r}")
+                except Exception:  # noqa: BLE001
+                    log("state read failed unexpectedly")
                     self._send_json(500, {"error": "internal error"})
                     return
-                log(f"state ok: {len(payload['accounts'])} account(s)")
+                log(f"{path} ok: {len(payload['accounts'])} account(s)")
                 self._send_json(200, payload)
                 return
             if path != "/quota":
@@ -960,8 +1216,8 @@ def make_handler(
                 log(f"quota read failed: {error}")
                 self._send_json(502, {"error": str(error)})
                 return
-            except Exception as error:  # noqa: BLE001
-                log(f"quota read failed unexpectedly: {error!r}")
+            except Exception:  # noqa: BLE001
+                log("quota read failed unexpectedly")
                 self._send_json(500, {"error": "internal error"})
                 return
             providers = sorted(
@@ -1006,7 +1262,7 @@ def make_handler(
             self._send_json(200, {"ok": True, "config": config})
 
         def log_message(self, fmt: str, *args: Any) -> None:
-            log(f"{self.address_string()} {fmt % args}")
+            pass  # Request targets may contain secrets.
 
     return Handler
 
@@ -1048,6 +1304,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
         help=f"Minimum seconds between upstream quota refreshes (default: {int(DEFAULT_CACHE_TTL_SECONDS)})",
     )
+    parser.add_argument(
+        "--copilot-api-url",
+        default=os.environ.get("COPILOT_API_URL", DEFAULT_COPILOT_API_URL),
+    )
     return parser.parse_args(argv)
 
 
@@ -1061,6 +1321,7 @@ def main(argv: list[str] | None = None) -> int:
             args.cpa_url,
             args.management_key.strip(),
             timeout=args.timeout,
+            copilot_api_url=args.copilot_api_url,
         )
     except BridgeError as error:
         print(f"Invalid hub URL: {error}", file=sys.stderr)
@@ -1071,7 +1332,6 @@ def main(argv: list[str] | None = None) -> int:
         make_handler(client, args.token.strip(), cache_ttl=args.cache_ttl),
     )
     print(f"Listening on http://{args.host}:{args.port}/quota", flush=True)
-    print(f"CLIProxyAPI hub: {client.base_url}", flush=True)
     print(f"Upstream cache TTL: {args.cache_ttl:g}s", flush=True)
     print(f"Bearer token required: {'yes' if args.token.strip() else 'no'}", flush=True)
     try:

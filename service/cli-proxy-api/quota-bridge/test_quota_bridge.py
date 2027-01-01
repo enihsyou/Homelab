@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -39,7 +41,8 @@ def http_request(url, token=None, accept="application/json"):
         with urllib.request.urlopen(request, timeout=5) as response:
             return response.status, response.headers.get("Content-Type", ""), response.read()
     except urllib.error.HTTPError as error:
-        return error.code, error.headers.get("Content-Type", ""), error.read()
+        with error:
+            return error.code, error.headers.get("Content-Type", ""), error.read()
 
 
 def http_json(url, token=None):
@@ -56,7 +59,8 @@ def http_put_raw(url, raw, token=None):
         with urllib.request.urlopen(request, timeout=5) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
-        return error.code, json.loads(error.read().decode("utf-8"))
+        with error:
+            return error.code, json.loads(error.read().decode("utf-8"))
 
 
 def http_put_json(url, payload, token=None):
@@ -68,6 +72,8 @@ class FakeHub:
         self.files = files
         self.summary = summary
         self.minimax_quota = minimax_quota
+        self.download = {"metadata": {"refresh_token": "fake-gh-secret"}}
+        self.copilot_status = 200
         self.requests = []
         state = self
 
@@ -94,10 +100,26 @@ class FakeHub:
                         "auth": self.headers.get("Authorization"),
                     }
                 )
+                if self.path == "/copilot_internal/user":
+                    state.copilot_headers = self.headers
+                    self._json(state.copilot_status, {
+                        "login": "octo",
+                        "quota_reset_date": "2027-02-01",
+                        "quota_snapshots": {
+                            "premium_interactions": {"percent_remaining": 98.2},
+                            "chat": {"unlimited": True, "percent_remaining": 100},
+                            "completions": {"has_quota": False, "percent_remaining": 0},
+                        },
+                        "detail": self.headers.get("Authorization"),
+                    })
+                    return
                 if not self._authorized():
                     self._json(401, {"error": "unauthorized"})
                     return
                 parsed = urllib.parse.urlsplit(self.path)
+                if parsed.path == "/v8/management/credentials/download":
+                    self._json(200, state.download)
+                    return
                 if parsed.path == "/v8/management/credentials":
                     self._json(200, {"files": state.files})
                     return
@@ -121,12 +143,32 @@ class FakeHub:
                     if body.get("auth_index") == "idx-mini":
                         self._json(200, state.minimax_quota)
                         return
-                    self._json(501, {"error": "no quota provider available for credential"})
+                    self._json(
+                        501, {"error": "no quota provider available for credential"}
+                    )
                     return
                 if self.path != "/v8/management/requests/api-call":
                     self._json(404, {"error": "not found"})
                     return
                 url = body.get("url", "")
+                if url == "https://chatgpt.com/backend-api/wham/usage":
+                    usage = {
+                        "plan_type": "plus",
+                        "rate_limit": {
+                            "primary_window": {
+                                "limit_window_seconds": 18000,
+                                "used_percent": 15,
+                                "reset_at": 1800000000,
+                            },
+                            "secondary_window": {
+                                "limit_window_seconds": 604800,
+                                "used_percent": 23,
+                                "reset_at": -1,
+                            },
+                        },
+                    }
+                    self._json(200, {"status_code": 200, "body": json.dumps(usage)})
+                    return
                 if "daily-cloudcode-pa.googleapis.com" in url:
                     self._json(200, {"status_code": 500, "body": "daily unavailable"})
                     return
@@ -296,6 +338,7 @@ class BridgeTestCase(unittest.TestCase):
             f"{self.hub.url}/management.html",
             "hub-key",
             timeout=3,
+            copilot_api_url=self.hub.url + "/copilot_internal/user",
         )
         self.config_dir = tempfile.TemporaryDirectory()
         self.config_path = os.path.join(self.config_dir.name, "config.json")
@@ -410,6 +453,140 @@ class BridgeTestCase(unittest.TestCase):
                         "/v8/management/plugins/cpa-minimax-oauth/quota",
                     },
                 )
+
+                self.assertFalse(
+                    any(
+                        r.get("body", {}).get("auth_index") in {"idx-codex", "idx-cop"}
+                        for r in self.hub.requests
+                    )
+                )
+
+    def test_all_shares_cache_but_ignores_dashboard_filters(self):
+        url = self.service_url + "/api/all"
+        self.assertEqual(http_json(url)[0], 401)
+        self.assertEqual(http_json(url, "wrong")[0], 401)
+        self.assertFalse(self.hub.requests)
+        self.files[0].update(
+            id_token={"chatgpt_account_id": "team"}, account_id="fallback"
+        )
+        self.files.extend(
+            [
+                {"id": "idle", "provider": "codex", "status": "inactive"},
+                {"id": "off", "provider": "copilot", "disabled": True},
+            ]
+        )
+        bridge.ConfigStore(self.config_path).save(
+            {
+                "accounts": [{"id": "ag.json", "enabled": True}],
+                "hiddenWindows": ["gemini-weekly"],
+            }
+        )
+        quota = http_json(self.service_url + "/quota", "t3-secret")[1]
+        self.assertEqual(len(quota["accounts"]), 1)
+        self.assertEqual(len(quota["accounts"][0]["windows"]), 1)
+        self.assertNotIn("model", quota["accounts"][0]["windows"][0])
+        status, payload = http_json(url, "t3-secret")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["cacheTtlSeconds"], 300)
+        self.assertEqual(payload["version"], 1)
+        self.assertEqual([e["id"] for e in payload["errors"]], ["ag-noproj.json"])
+        accounts = {a["id"]: a for a in payload["accounts"]}
+        self.assertEqual(
+            set(accounts),
+            {
+                "ag.json",
+                "ag-p1.json",
+                "codex.json",
+                "copilot-1.json",
+                "MiniMax-M-Plan-CN.json",
+            },
+        )
+        ag = accounts["ag.json"]
+        self.assertEqual(ag["account"], "ag@example.com")
+        self.assertEqual([w["interval"] for w in ag["windows"]], ["5h", "1w"])
+        self.assertEqual(ag["windows"][0]["model"], "Gemini Models")
+        mini = accounts["MiniMax-M-Plan-CN.json"]["windows"]
+        self.assertEqual(
+            [w["model"] for w in mini], ["M Plan Build", "M Plan Build", "积分"]
+        )
+        codex = accounts["codex.json"]
+        self.assertEqual(codex["account"], "codex")
+        primary, secondary = codex["windows"]
+        self.assertEqual(primary["model"], "plus")
+        self.assertEqual(primary["remainingRatio"], 0.85)
+        self.assertEqual(primary["resetsAt"], "2027-01-15T08:00:00.000Z")
+        self.assertEqual(secondary["interval"], "1w")
+        self.assertNotIn("resetsAt", secondary)
+        copilot = accounts["copilot-1.json"]
+        self.assertEqual(copilot["account"], "octo")
+        (window,) = copilot["windows"]
+        self.assertEqual(window["model"], "Premium requests")
+        self.assertEqual(window["interval"], "30d")
+        self.assertEqual(window["usedPercent"], 1.8)
+        self.assertEqual(window["resetsAt"], "2027-02-01T00:00:00.000Z")
+        count = len(self.hub.requests)
+        self.assertEqual(http_json(self.service_url + "/quota", "t3-secret")[1], quota)
+        state = http_json(self.service_url + "/api/state", "t3-secret")[1]
+        self.assertEqual(
+            {a["provider"] for a in state["accounts"]}, {"antigravity", "minimax"}
+        )
+        self.assertEqual(len(self.hub.requests), count)
+        paths = [r["path"] for r in self.hub.requests]
+        self.assertEqual(paths.count("/v8/management/credentials"), 1)
+        self.assertEqual(
+            paths.count("/v8/management/credentials/download?name=copilot-1.json"), 1
+        )
+        bodies = [r["body"] for r in self.hub.requests if "body" in r]
+        self.assertEqual(
+            sum(b["auth_index"] == "idx-ag" for b in bodies), 2
+        )  # daily + prod
+        (call,) = [b for b in bodies if b["auth_index"] == "idx-codex"]
+        self.assertEqual(call["method"], "GET")
+        self.assertEqual(
+            call["header"],
+            {
+                "Authorization": "Bearer $TOKEN$",
+                "Accept": "application/json",
+                "User-Agent": "codex_cli_rs/0.76.0",
+                "Chatgpt-Account-Id": "team",
+            },
+        )
+        headers = self.hub.copilot_headers
+        self.assertEqual(headers["Authorization"], "token fake-gh-secret")
+        self.assertEqual(headers["Accept"], "application/json")
+        self.assertEqual(
+            headers["User-Agent"], "copilot/1.0.117 (win32 v24.22.3) term/unknown"
+        )
+        self.assertEqual(headers["Editor-Version"], "copilot-cli/1.0.117")
+
+    def test_all_first_keeps_legacy_schema_and_reuses_cache(self):
+        http_json(self.service_url + "/api/all", "t3-secret")
+        count = len(self.hub.requests)
+        for path in ("/quota", "/api/state"):
+            status, payload = http_json(self.service_url + path, "t3-secret")
+            self.assertEqual(status, 200)
+            for account in payload["accounts"]:
+                for window in account["windows"]:
+                    self.assertFalse(
+                        {"model", "interval", "remainingRatio"} & window.keys()
+                    )
+        self.assertEqual(len(self.hub.requests), count)
+
+    def test_all_caches_sanitized_partial_failure(self):
+        self.hub.download = {"refresh_token": "fake-gh-secret"}
+        self.hub.copilot_status = 403
+        with contextlib.redirect_stderr(io.StringIO()) as logs:
+            for _ in range(2):
+                status, payload = http_json(self.service_url + "/api/all", "t3-secret")
+                self.assertEqual(status, 200)
+                self.assertTrue(payload["accounts"])
+                (error,) = [e for e in payload["errors"] if e["provider"] == "copilot"]
+                self.assertIn("HTTP 403", error["error"])
+                self.assertNotIn("fake-gh-secret", json.dumps(payload))
+        self.assertNotIn("fake-gh-secret", logs.getvalue())
+        self.assertEqual(
+            sum(r["path"] == "/copilot_internal/user" for r in self.hub.requests), 1
+        )
 
     def test_hub_requests(self):
         status, _ = http_json(f"{self.service_url}/quota", token="t3-secret")
@@ -695,6 +872,29 @@ class BridgeTestCase(unittest.TestCase):
 
 
 class MappingTestCase(unittest.TestCase):
+    def test_window_fallbacks(self):
+        windows = bridge.antigravity_windows(
+            {
+                "buckets": [
+                    {"bucketId": "gemini-sample-daily", "remainingFraction": 0.4},
+                ]
+            },
+            datetime.now(timezone.utc),
+        )
+        self.assertEqual(windows[0]["model"], "gemini-sample")
+        self.assertEqual(windows[0]["interval"], "1d")
+        (window,) = bridge.copilot_windows(
+            {
+                "quota_snapshots": {
+                    "extra_requests": {"remaining": 15, "entitlement": 10},
+                }
+            }
+        )
+        self.assertEqual(window["model"], "Extra Requests")
+        self.assertEqual(window["remainingRatio"], 1)
+        self.assertEqual(window["interval"], "other")
+        self.assertNotIn("resetsAt", window)
+
     def test_normalize_base_url(self):
         self.assertEqual(
             bridge.normalize_base_url("https://hub.example.ts.net:8318/management.html"),

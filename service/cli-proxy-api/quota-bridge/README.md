@@ -3,19 +3,55 @@
 T3 Code 的 CLIProxyAPI 来源原生只读取 Codex、Claude 和 Grok 账号。这个服务通过 hub 的管理接口读取 Antigravity 和 MiniMax 的配额，转成 T3 Code 的 HTTP quota source 格式，并提供网页版进度条面板。
 
 - `GET /quota`：T3 Code 使用的 JSON。账号按 provider 归入 `providerInstanceId`，顺序、开关、实例 id 映射和隐藏窗口都来自网页面板保存的配置。尚未保存配置时沿用旧默认：每个 provider 只返回 `priority` 最高的一个账号（并列时按文件名），账号顺序按 `priority` 降序、同优先级按 provider 排列；Antigravity 不展示 Claude & GPT (shared) 组（`3p-` 桶）。保存配置后，新出现的账号默认关闭，需要在面板里手动开启。
+- `GET /api/all` 返回 Antigravity、MiniMax、Codex 和 GitHub Copilot 的全部活跃账号，使用与 `/quota` 相同的 Bearer 校验，无需查询参数。
 - `GET /api/state`：浏览器面板使用的完整状态，包含所有可桥接账号、窗口、配置和 Provider 映射；需要与 `/quota` 相同的 Bearer token。
 - `PUT /api/config`：保存面板配置（`instanceIdMap`、`accounts`、`hiddenWindows`），写入 `QUOTA_CONFIG_PATH`（默认 `/data/config.json`）。
 - `GET /`：浏览器面板，每 60 秒刷新；可以拖拽调整账号顺序、开关账号和进度条窗口、修改 Provider 到 T3 实例 id 的映射，修改会自动保存。接口需要令牌时在页面输入一次，保存在浏览器本地。
 - `GET /healthz`：存活检查，不访问 hub。
 
-通过 `GET /v8/management/credentials` 读取账号列表。MiniMax 使用账号列表中的 `quota_plugin_id` 查询配额。桥接服务不下载账号凭据文件。
+通过 `GET /v8/management/credentials` 读取账号列表。MiniMax 使用账号列表中的 `quota_plugin_id` 查询配额。`/quota` 和 `/api/state` 只查询 Antigravity 和 MiniMax，既不查询 Codex 和 Copilot，也不下载凭据文件。
 
 | Provider | 读取方式 |
 | --- | --- |
 | Antigravity | `POST /v8/management/requests/api-call` 调 `retrieveUserQuotaSummary`，daily 失败时回退到 prod |
 | MiniMax | `POST /v8/management/plugins/<id>/quota`，把返回的 `groups[].buckets[]` 转成窗口 |
 
-Codex、Claude、Grok 由 T3 Code 原生读取并显示为泳道进度条，这里跳过以免重复。桥接会跳过禁用账号和缺少项目的 Antigravity 账号。
+## 统一配额接口
+
+`GET /api/all` 只选取未被禁用且 `status` 缺省或为 `active` 的账号，忽略面板的账号开关、隐藏窗口和实例映射。Antigravity 仍跳过 `3p-` 桶。额外两种来源仅在请求这个接口时查询。
+
+- Codex 通过 hub 的 `requests/api-call` 请求 `https://chatgpt.com/backend-api/wham/usage`，分别读取主窗口和次窗口。模型名取套餐 `plan_type`。
+- Copilot 通过 `GET /v8/management/credentials/download?name=…` 读取账号文件，用其中的 `refresh_token` 请求 `https://api.github.com/copilot_internal/user`，只返回有限额且可用的快照。测试时可用 `COPILOT_API_URL` 或 `--copilot-api-url` 指向受信任的测试服务，该地址会收到令牌。
+
+以下示例中，一个账号查询成功，另一个账号的查询被上游拒绝。单个账号失败时仍返回 HTTP 200，失败详情放在 `errors` 中。账号列表读取失败时返回 HTTP 502。
+
+```json
+{
+  "version": 1,
+  "cacheTtlSeconds": 300,
+  "accounts": [{
+    "id": "work.json",
+    "provider": "codex",
+    "account": "work",
+    "label": "work",
+    "windows": [{
+      "id": "codex-primary",
+      "kind": "session",
+      "label": "plus · 5h",
+      "model": "plus",
+      "interval": "5h",
+      "remainingRatio": 0.85,
+      "usedPercent": 15.0,
+      "resetsAt": "2027-01-02T05:00:00.000Z"
+    }]
+  }],
+  "errors": [{"id": "octo.json", "provider": "copilot", "error": "upstream returned HTTP 403"}]
+}
+```
+
+`remainingRatio` 是剩余比例（0 到 1），`usedPercent` 是已用百分比（0 到 100）。常见周期为 `5h`、`1d`、`1w`、`30d`，其他周期按秒数或窗口名表示。没有有效重置时间时省略 `resetsAt`。
+
+`/quota`、`/api/state` 和 `/api/all` 共用进程内缓存。账号列表和每个账号的配额各自从查询完成时起缓存 300 秒，失败结果也会缓存。先请求 `/quota` 再请求 `/api/all` 时，只会补查尚未缓存的账号。用 `QUOTA_CACHE_TTL_SECONDS` 或 `--cache-ttl` 修改秒数，设为 0 可关闭缓存。
 
 ## 运行
 
