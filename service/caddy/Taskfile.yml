@@ -18,15 +18,18 @@ tasks:
       - docker compose up -d --pull never --build
 
   reload:
-    desc: Publish the local Caddyfile.d directory and reload, including removals
+    desc: Publish the local Caddyfile and Caddyfile.d via docker cp and reload without rebuilding
     vars:
       SITES_DIR: /etc/caddy/Caddyfile.d
       RELEASE: '{{now | date "2006-01-02T15:04:05.000"}}'
     cmds:
       - docker exec -w {{.SITES_DIR}} {{.CONTAINER}} mkdir {{.RELEASE}}
+      - docker cp Caddyfile {{.CONTAINER}}:/etc/caddy/Caddyfile.next
       - docker cp Caddyfile.d/. {{.CONTAINER}}:{{.SITES_DIR}}/{{.RELEASE}}
       - |
         docker exec -i -w {{.SITES_DIR}} -e CADDY_SITES_DIR={{.RELEASE}} {{.CONTAINER}} sh -es -- <<'EOF'
+          caddy validate --config /etc/caddy/Caddyfile.next --adapter caddyfile
+          mv -f /etc/caddy/Caddyfile.next /etc/caddy/Caddyfile
           caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
           ln -s "$CADDY_SITES_DIR" "$CADDY_SITES_DIR.link"
           mv -Tf "$CADDY_SITES_DIR.link" active

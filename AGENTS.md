@@ -23,6 +23,11 @@
   Compose and use `COPY` in its Dockerfile to bake the repository-managed
   configuration into the image. Follow the Caddy service as the reference for
   this fallback.
+- For Caddy configuration updates (`Caddyfile` and `Caddyfile.d/`), prefer
+  `task reload` (which transfers files via `docker cp` and reloads Caddy) over
+  rebuilding the image, because the image build downloads the custom Caddy
+  binary with plugins from `caddyserver.com` and is slow and prone to network
+  failures. Only rebuild when upgrading the Caddy image or plugins.
 
 ## Docker service source labels
 

@@ -1,5 +1,8 @@
 # Minimal Caddyfile — serves the default HTTP site on :80.
 {
+	# Default to ECDSA P-384 for newly issued TLS leaf certificates (avoid deprecated P-256)
+	key_type p384
+
 	# https://github.com/caddy-dns/cloudflare
 	dns cloudflare {env.CLOUDFLARE_API_TOKEN}
 
