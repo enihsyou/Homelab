@@ -399,7 +399,6 @@ class BridgeTestCase(unittest.TestCase):
         })
         for path in ("/quota", "/api/state"):
             with self.subTest(path=path):
-                self.hub.requests.clear()
                 status, payload = http_json(f"{self.service_url}{path}", token="t3-secret")
                 self.assertEqual(status, 200)
                 self.assertNotIn("copilot-1.json", [a["id"] for a in payload["accounts"]])
@@ -906,6 +905,66 @@ class MappingTestCase(unittest.TestCase):
         self.assertEqual(windows["kiro-weekly"]["resetsAt"], "2026-12-28T12:00:00.000Z")
         self.assertEqual(windows["kiro-custom"]["kind"], "other")
         self.assertEqual(windows["kiro-custom"]["label"], "Kiro · custom")
+
+    def test_quota_cache_throttles_upstream_requests_for_ttl(self):
+        class _StubClient:
+            def __init__(self):
+                self.auth_calls = 0
+                self.api_calls = 0
+
+            def auth_files(self):
+                self.auth_calls += 1
+                return [
+                    {
+                        "id": "ag.json",
+                        "name": "ag.json",
+                        "provider": "antigravity",
+                        "auth_index": "idx-ag",
+                        "project_id": "proj-1",
+                        "email": "user@example.com",
+                        "status": "active",
+                    }
+                ]
+
+            def api_call(self, account, url, body):
+                self.api_calls += 1
+                return {
+                    "groups": [
+                        {
+                            "displayName": "Gemini",
+                            "buckets": [
+                                {
+                                    "bucketId": "gemini-weekly",
+                                    "window": "weekly",
+                                    "remainingFraction": 0.8,
+                                }
+                            ],
+                        }
+                    ]
+                }
+
+        now = [1000.0]
+        cache = bridge.QuotaCache(ttl_seconds=300.0, clock=lambda: now[0])
+        client = _StubClient()
+        with tempfile.TemporaryDirectory() as tmp:
+            store = bridge.ConfigStore(os.path.join(tmp, "config.json"))
+            first = bridge.collect_accounts(client, store, cache)
+            self.assertEqual(len(first["accounts"]), 1)
+            self.assertEqual(client.auth_calls, 1)
+            self.assertEqual(client.api_calls, 1)
+
+            # Within 5 minutes: no additional upstream calls
+            now[0] += 120.0
+            second = bridge.collect_accounts(client, store, cache)
+            self.assertEqual(second, first)
+            self.assertEqual(client.auth_calls, 1)
+            self.assertEqual(client.api_calls, 1)
+
+            # After 5 minutes: refreshes upstream once
+            now[0] += 200.0
+            bridge.collect_accounts(client, store, cache)
+            self.assertEqual(client.auth_calls, 2)
+            self.assertEqual(client.api_calls, 2)
 
 
 if __name__ == "__main__":

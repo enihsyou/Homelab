@@ -19,6 +19,7 @@ import platform
 import re
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,6 +36,7 @@ QUOTA_HOSTS = (
 )
 QUOTA_PATH = "/v1internal:retrieveUserQuotaSummary"
 DEFAULT_CONFIG_PATH = "/data/config.json"
+DEFAULT_CACHE_TTL_SECONDS = 300.0
 MAX_CONFIG_BODY = 256 * 1024
 
 PROVIDER_LABELS = {
@@ -650,15 +652,74 @@ def config_overrides(saved: dict[str, Any] | None) -> dict[str, str]:
     return instance_id_overrides()
 
 
+class QuotaCache:
+    """In-memory TTL cache capping upstream quota queries per account."""
+
+    def __init__(
+        self,
+        ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.ttl_seconds = max(0.0, float(ttl_seconds))
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._jobs: list[tuple[dict[str, Any], Callable[..., dict[str, Any]]]] | None = None
+        self._jobs_at: float = 0.0
+        self._entries: dict[str, tuple[tuple[dict[str, Any], dict[str, Any]], float]] = {}
+
+    def discover(
+        self, client: CliproxyApi
+    ) -> list[tuple[dict[str, Any], Callable[..., dict[str, Any]]]]:
+        if self.ttl_seconds <= 0:
+            return discover_bridgeable(client)
+        with self._lock:
+            now = self._clock()
+            if self._jobs is not None and (now - self._jobs_at) < self.ttl_seconds:
+                return list(self._jobs)
+            jobs = discover_bridgeable(client)
+            self._jobs = list(jobs)
+            self._jobs_at = self._clock()
+            return jobs
+
+    def read(
+        self,
+        client: CliproxyApi,
+        jobs: list[tuple[dict[str, Any], Callable[..., dict[str, Any]]]],
+    ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        if self.ttl_seconds <= 0:
+            return read_candidates(client, jobs)
+        with self._lock:
+            now = self._clock()
+            results: list[tuple[dict[str, Any], dict[str, Any]]] = []
+            missing: list[tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = []
+            for account, adapter in jobs:
+                key = account_identity(account)
+                cached = self._entries.get(key)
+                if cached is not None and (now - cached[1]) < self.ttl_seconds:
+                    results.append(cached[0])
+                else:
+                    missing.append((account, adapter))
+            if missing:
+                fresh = read_candidates(client, missing)
+                fetched_at = self._clock()
+                for entry in fresh:
+                    key = account_identity(entry[0])
+                    self._entries[key] = (entry, fetched_at)
+                    results.append(entry)
+            return results
+
+
 def collect_accounts(
-    client: CliproxyApi, store: ConfigStore | None = None
+    client: CliproxyApi,
+    store: ConfigStore | None = None,
+    cache: QuotaCache | None = None,
 ) -> dict[str, Any]:
     store = store or ConfigStore()
     saved = store.load()
     overrides = config_overrides(saved)
     hidden_windows = set(saved["hiddenWindows"]) if saved is not None else set()
 
-    jobs = discover_bridgeable(client)
+    jobs = cache.discover(client) if cache is not None else discover_bridgeable(client)
     if not jobs:
         log("hub listed no bridgeable accounts")
         return {"version": 1, "accounts": []}
@@ -686,7 +747,7 @@ def collect_accounts(
         log("no enabled bridgeable accounts")
         return {"version": 1, "accounts": []}
 
-    entries = read_candidates(client, jobs)
+    entries = cache.read(client, jobs) if cache is not None else read_candidates(client, jobs)
     entries.sort(
         key=lambda entry: (
             order_index.get(str(entry[1].get("id") or ""), len(order_index)),
@@ -716,16 +777,18 @@ def collect_accounts(
 
 
 def build_state(
-    client: CliproxyApi, store: ConfigStore | None = None
+    client: CliproxyApi,
+    store: ConfigStore | None = None,
+    cache: QuotaCache | None = None,
 ) -> dict[str, Any]:
     store = store or ConfigStore()
     saved = store.load()
     overrides = config_overrides(saved)
     hidden_windows = set(saved["hiddenWindows"]) if saved is not None else set()
 
-    jobs = discover_bridgeable(client)
+    jobs = cache.discover(client) if cache is not None else discover_bridgeable(client)
     default_ids = top_priority_per_provider(jobs) if saved is None else set()
-    entries = read_candidates(client, jobs)
+    entries = cache.read(client, jobs) if cache is not None else read_candidates(client, jobs)
 
     saved_order: dict[str, int] = {}
     saved_enabled: dict[str, bool] = {}
@@ -819,9 +882,11 @@ def make_handler(
     bearer_token: str = "",
     dashboard_html: bytes | None = None,
     config_path: str | os.PathLike[str] | None = None,
+    cache_ttl: float = DEFAULT_CACHE_TTL_SECONDS,
 ):
     dashboard = load_dashboard() if dashboard_html is None else dashboard_html
     store = ConfigStore(config_path)
+    cache = QuotaCache(cache_ttl)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "CpaQuotaBridge/2.0"
@@ -871,7 +936,7 @@ def make_handler(
                     self._send_json(401, {"error": "unauthorized"})
                     return
                 try:
-                    payload = build_state(client, store)
+                    payload = build_state(client, store, cache)
                 except BridgeError as error:
                     log(f"state read failed: {error}")
                     self._send_json(502, {"error": str(error)})
@@ -890,7 +955,7 @@ def make_handler(
                 self._send_json(401, {"error": "unauthorized"})
                 return
             try:
-                payload = collect_accounts(client, store)
+                payload = collect_accounts(client, store, cache)
             except BridgeError as error:
                 log(f"quota read failed: {error}")
                 self._send_json(502, {"error": str(error)})
@@ -975,6 +1040,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=float(os.environ.get("CPA_TIMEOUT", "4")),
         help="Upstream request timeout in seconds (default: 4)",
     )
+    parser.add_argument(
+        "--cache-ttl",
+        type=float,
+        default=float(
+            os.environ.get("QUOTA_CACHE_TTL_SECONDS", str(DEFAULT_CACHE_TTL_SECONDS))
+        ),
+        help=f"Minimum seconds between upstream quota refreshes (default: {int(DEFAULT_CACHE_TTL_SECONDS)})",
+    )
     return parser.parse_args(argv)
 
 
@@ -993,9 +1066,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Invalid hub URL: {error}", file=sys.stderr)
         return 2
 
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(client, args.token.strip()))
+    server = ThreadingHTTPServer(
+        (args.host, args.port),
+        make_handler(client, args.token.strip(), cache_ttl=args.cache_ttl),
+    )
     print(f"Listening on http://{args.host}:{args.port}/quota", flush=True)
     print(f"CLIProxyAPI hub: {client.base_url}", flush=True)
+    print(f"Upstream cache TTL: {args.cache_ttl:g}s", flush=True)
     print(f"Bearer token required: {'yes' if args.token.strip() else 'no'}", flush=True)
     try:
         server.serve_forever()

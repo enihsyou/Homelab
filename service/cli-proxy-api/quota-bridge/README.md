@@ -34,7 +34,7 @@ Caddy 在现有 `cli-proxy-api.home.kokomi.site` 站点下用 `handle_path /quot
 CPA_MANAGEMENT_KEY='...' uv run --no-project python quota-bridge/quota_bridge.py
 ```
 
-环境变量：`CPA_URL`（hub 地址）、`CPA_MANAGEMENT_KEY`（必填）、`QUOTA_HTTP_TOKEN`（可选 Bearer 校验）、`QUOTA_HOST`、`QUOTA_PORT`、`CPA_TIMEOUT`、`QUOTA_INSTANCE_ID_MAP`、`QUOTA_CONFIG_PATH`。
+环境变量：`CPA_URL`（hub 地址）、`CPA_MANAGEMENT_KEY`（必填）、`QUOTA_HTTP_TOKEN`（可选 Bearer 校验）、`QUOTA_HOST`、`QUOTA_PORT`、`CPA_TIMEOUT`、`QUOTA_CACHE_TTL_SECONDS`（上游配额缓存时间，默认 `300` 秒 / 5 分钟，限制上游最高刷新频率）、`QUOTA_INSTANCE_ID_MAP`、`QUOTA_CONFIG_PATH`。
 
 `QUOTA_INSTANCE_ID_MAP` 用来把账号上报的 `providerInstanceId` 改成 T3 里的实例 id，格式是逗号分隔的 `provider=instanceId`，例如 `minimax=acpRegistry_minimax_code`。T3 的会话看板按 `providerInstanceId` 相等来匹配 HTTP 配额源，所以要让 MiniMax 线程的看板显示额度，就得把 MiniMax 账号上报成对应的 ACP 实例 id。它只作为首次初始化的默认映射；在面板保存过配置后，以 `QUOTA_CONFIG_PATH` 中的配置为准，面板里也可以直接修改映射。
 
