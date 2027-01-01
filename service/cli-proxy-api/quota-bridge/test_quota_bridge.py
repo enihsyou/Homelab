@@ -98,24 +98,10 @@ class FakeHub:
                     self._json(401, {"error": "unauthorized"})
                     return
                 parsed = urllib.parse.urlsplit(self.path)
-                if parsed.path == "/v0/management/auth-files":
+                if parsed.path == "/v8/management/credentials":
                     self._json(200, {"files": state.files})
                     return
-                if parsed.path == "/v0/management/quota/providers":
-                    self._json(
-                        200,
-                        {
-                            "providers": [
-                                {
-                                    "plugin_id": "cpa-minimax-oauth",
-                                    "provider": "minimax",
-                                    "supported_providers": ["minimax"],
-                                }
-                            ]
-                        },
-                    )
-                    return
-                if parsed.path == "/v0/management/auth-files/download":
+                if parsed.path == "/v8/management/credentials/download":
                     query = urllib.parse.parse_qs(parsed.query)
                     if query.get("name") == ["copilot-1.json"]:
                         self._json(
@@ -146,13 +132,13 @@ class FakeHub:
                 if not self._authorized():
                     self._json(401, {"error": "unauthorized"})
                     return
-                if self.path == "/v0/management/quota/fetch":
+                if self.path == "/v8/management/plugins/cpa-minimax-oauth/quota":
                     if body.get("auth_index") == "idx-mini":
                         self._json(200, state.minimax_quota)
                         return
                     self._json(501, {"error": "no quota provider available for credential"})
                     return
-                if self.path != "/v0/management/api-call":
+                if self.path != "/v8/management/requests/api-call":
                     self._json(404, {"error": "not found"})
                     return
                 url = body.get("url", "")
@@ -377,6 +363,7 @@ class BridgeTestCase(unittest.TestCase):
                 "auth_index": "idx-mini",
                 "provider": "minimax",
                 "supports_quota": True,
+                "quota_plugin_id": "cpa-minimax-oauth",
                 "quota_provider": "minimax",
                 "priority": 3,
                 "email": "mini@example.com",
@@ -506,13 +493,14 @@ class BridgeTestCase(unittest.TestCase):
         status, _ = http_json(f"{self.service_url}/quota", token="t3-secret")
         self.assertEqual(status, 200)
         management_calls = [
-            r for r in self.hub.requests if r["path"].startswith("/v0/management/")
+            r for r in self.hub.requests if r["path"].startswith("/v8/management/")
         ]
+        self.assertEqual(len(management_calls), len(self.hub.requests))
         self.assertTrue(management_calls)
         for call in management_calls:
             self.assertEqual(call["auth"], "Bearer hub-key")
 
-        api_calls = [r for r in self.hub.requests if r["path"] == "/v0/management/api-call"]
+        api_calls = [r for r in self.hub.requests if r["path"] == "/v8/management/requests/api-call"]
         self.assertEqual(len(api_calls), 2)
         self.assertIn("daily-cloudcode-pa.googleapis.com", api_calls[0]["body"]["url"])
         self.assertIn("cloudcode-pa.googleapis.com", api_calls[1]["body"]["url"])
@@ -525,12 +513,12 @@ class BridgeTestCase(unittest.TestCase):
             self.assertEqual(body["header"]["Content-Type"], "application/json")
             self.assertTrue(body["header"]["User-Agent"].startswith("antigravity/hub/2.24.0 "))
 
-        fetch_calls = [r for r in self.hub.requests if r["path"] == "/v0/management/quota/fetch"]
+        fetch_calls = [r for r in self.hub.requests if r["path"] == "/v8/management/plugins/cpa-minimax-oauth/quota"]
         self.assertEqual(len(fetch_calls), 1)
         self.assertEqual(fetch_calls[0]["body"], {"auth_index": "idx-mini"})
 
         downloads = [
-            r["path"] for r in self.hub.requests if "auth-files/download" in r["path"]
+            r["path"] for r in self.hub.requests if "credentials/download" in r["path"]
         ]
         self.assertEqual(len(downloads), 1)
         self.assertIn("name=copilot-1.json", downloads[0])
@@ -725,19 +713,19 @@ class BridgeTestCase(unittest.TestCase):
         self.assertEqual([a["id"] for a in quota["accounts"]], ["MiniMax-M-Plan-CN.json"])
         new_requests = self.hub.requests[hub_before:]
         self.assertEqual(
-            [r["path"] for r in new_requests if r["path"] == "/v0/management/api-call"],
+            [r["path"] for r in new_requests if r["path"] == "/v8/management/requests/api-call"],
             [],
         )
         self.assertEqual(
             [
                 r["path"]
                 for r in new_requests
-                if "auth-files/download" in r["path"]
+                if "credentials/download" in r["path"]
             ],
             [],
         )
         self.assertEqual(
-            [r["body"] for r in new_requests if r["path"] == "/v0/management/quota/fetch"],
+            [r["body"] for r in new_requests if r["path"] == "/v8/management/plugins/cpa-minimax-oauth/quota"],
             [{"auth_index": "idx-mini"}],
         )
         self.assertEqual(len(self.copilot.requests), copilot_before)

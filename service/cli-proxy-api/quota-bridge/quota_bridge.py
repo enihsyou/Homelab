@@ -3,9 +3,9 @@
 
 T3 Code reads Codex, Claude and Grok accounts from CLIProxyAPI hubs natively. This bridge
 covers the remaining providers:
-  * Antigravity: /v0/management/api-call -> retrieveUserQuotaSummary
-  * plugin-backed quotas such as MiniMax: /v0/management/quota/fetch
-  * Copilot: /v0/management/auth-files/download -> api.github.com/copilot_internal/user
+  * Antigravity: /v8/management/requests/api-call -> retrieveUserQuotaSummary
+  * plugin-backed quotas such as MiniMax: /v8/management/plugins/<id>/quota
+  * Copilot: /v8/management/credentials/download -> api.github.com/copilot_internal/user
 
 GET /quota returns T3 Code's HTTP quota source payload ({version: 1, accounts: [...]}).
 GET / serves a browser dashboard, and GET /healthz reports liveness.
@@ -151,42 +151,29 @@ class CliproxyApi:
         self.copilot_api_url = copilot_api_url
 
     def _management(self, path: str, body: Any = None) -> Any:
-        url = f"{self.base_url}/v0/management/{path}"
+        url = f"{self.base_url}/v8/management/{path}"
         headers = {"Authorization": f"Bearer {self.management_key}"}
         if body is not None:
             headers["Content-Type"] = "application/json"
         return read_json(url, headers=headers, data=body, timeout=self.timeout)
 
     def auth_files(self) -> list[Any]:
-        payload = self._management("auth-files")
+        payload = self._management("credentials")
         files = payload.get("files") if isinstance(payload, dict) else None
         if not isinstance(files, list):
-            raise BridgeError("hub auth-files response has no files list")
+            raise BridgeError("hub credentials response has no files list")
         return files
 
     def download_auth_file(self, name: str) -> dict[str, Any]:
         query = urllib.parse.urlencode({"name": name})
-        payload = self._management(f"auth-files/download?{query}")
+        payload = self._management(f"credentials/download?{query}")
         if not isinstance(payload, dict):
             raise BridgeError(f"hub auth file download for {name} is not an object")
         return payload
 
-    def quota_providers(self) -> set[str]:
-        payload = self._management("quota/providers")
-        entries = payload.get("providers") if isinstance(payload, dict) else None
-        if not isinstance(entries, list):
-            return set()
-        providers: set[str] = set()
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            for name in (entry.get("provider"), *(entry.get("supported_providers") or [])):
-                if isinstance(name, str) and name.strip():
-                    providers.add(name.strip().lower())
-        return providers
-
-    def quota_fetch(self, auth_index: str) -> Any:
-        return self._management("quota/fetch", {"auth_index": auth_index})
+    def quota_fetch(self, plugin_id: str, auth_index: str) -> Any:
+        plugin = urllib.parse.quote(plugin_id, safe="")
+        return self._management(f"plugins/{plugin}/quota", {"auth_index": auth_index})
 
     def api_call(self, account: dict[str, Any], url: str, body: Any) -> Any:
         payload = {
@@ -200,7 +187,7 @@ class CliproxyApi:
             },
             "data": json.dumps(body, separators=(",", ":")),
         }
-        result = self._management("api-call", payload)
+        result = self._management("requests/api-call", payload)
         if not isinstance(result, dict):
             raise BridgeError("hub api-call response is not an object")
         status = result.get("status_code")
@@ -640,7 +627,7 @@ def read_plugin_quota_account(
         raise BridgeError(f"{account_id}: auth file has no auth_index")
     provider = str(account.get("provider") or "").strip().lower()
     requested_at = datetime.now(timezone.utc)
-    quota = client.quota_fetch(auth_index)
+    quota = client.quota_fetch(account["quota_plugin_id"], auth_index)
     windows = hub_quota_windows(quota, provider, requested_at)
     if not windows:
         raise BridgeError(f"{account_id}: hub quota fetch returned no windows")
@@ -679,9 +666,7 @@ def read_copilot_account(client: CliproxyApi, account: dict[str, Any]) -> dict[s
 Adapter = Callable[[CliproxyApi, dict[str, Any]], dict[str, Any]]
 
 
-def adapter_for(
-    account: dict[str, Any], plugin_providers: set[str]
-) -> Adapter | None:
+def adapter_for(account: dict[str, Any]) -> Adapter | None:
     provider = str(account.get("provider") or "").strip().lower()
     if not provider or provider in NATIVE_HUB_PROVIDERS:
         return None
@@ -689,11 +674,7 @@ def adapter_for(
         return read_antigravity_account
     if provider == "copilot":
         return read_copilot_account
-    if (
-        account.get("supports_quota") is True
-        or provider in plugin_providers
-        or str(account.get("quota_provider") or "").strip().lower() in plugin_providers
-    ):
+    if account.get("quota_plugin_id"):
         return read_plugin_quota_account
     return None
 
@@ -730,19 +711,13 @@ def provider_label(provider: str) -> str:
 
 def discover_bridgeable(client: CliproxyApi) -> list[tuple[dict[str, Any], Adapter]]:
     files = client.auth_files()
-    plugin_providers: set[str] = set()
-    try:
-        plugin_providers = client.quota_providers()
-    except BridgeError as error:
-        log(f"quota providers unavailable: {error}")
-
     jobs: list[tuple[dict[str, Any], Adapter]] = []
     for account in files:
         if not isinstance(account, dict) or account.get("disabled") is True:
             continue
         if not account_identity(account):
             continue
-        adapter = adapter_for(account, plugin_providers)
+        adapter = adapter_for(account)
         if adapter is None:
             continue
         jobs.append((account, adapter))

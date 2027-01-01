@@ -8,13 +8,13 @@ T3 Code 的 CLIProxyAPI 来源原生只读取 Codex、Claude 和 Grok 账号。�
 - `GET /`：浏览器面板，每 60 秒刷新；可以拖拽调整账号顺序、开关账号和进度条窗口、修改 Provider 到 T3 实例 id 的映射，修改会自动保存。接口需要令牌时在页面输入一次，保存在浏览器本地。
 - `GET /healthz`：存活检查，不访问 hub。
 
-支持的数据来源：
+通过 `GET /v8/management/credentials` 读取账号列表。插件账号使用凭据中的 `quota_plugin_id` 选择对应插件。
 
 | Provider | 读取方式 |
 | --- | --- |
-| Antigravity | `/v0/management/api-call` 调 `retrieveUserQuotaSummary`，daily 失败时回退到 prod |
-| MiniMax 等插件配额 | `/v0/management/quota/fetch`，把返回的 `groups[].buckets[]` 转成窗口 |
-| Copilot | 下载该账号的 auth 文件，用其中 GitHub 令牌调 `api.github.com/copilot_internal/user`，只展示有限的额度快照 |
+| Antigravity | `POST /v8/management/requests/api-call` 调 `retrieveUserQuotaSummary`，daily 失败时回退到 prod |
+| MiniMax 等插件配额 | `POST /v8/management/plugins/<id>/quota`，把返回的 `groups[].buckets[]` 转成窗口 |
+| Copilot | 通过 `GET /v8/management/credentials/download` 下载该账号的 auth 文件，用其中 GitHub 令牌调 `api.github.com/copilot_internal/user`，只展示有限的额度快照 |
 
 Codex、Claude、Grok 由 T3 Code 原生读取并显示为泳道进度条，这里跳过以免重复。禁用账号、缺少项目或令牌的账号会记日志后跳过。令牌只在内存中使用，不写日志也不出现在响应里。
 
