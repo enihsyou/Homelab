@@ -34,6 +34,12 @@ tasks:
       - task: push
       - docker compose restart
 
+  update:
+    desc: Recreate Kazu from the rebuilt local image and upload configuration
+    cmds:
+      - docker compose up -d --force-recreate --pull never
+      - task: reload
+
   down:
     desc: Remove Kazu while preserving its configuration volume and shared network
     cmds:

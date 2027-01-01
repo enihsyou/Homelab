@@ -6,6 +6,8 @@ services:
     pull_policy: never # image is build locally.
     container_name: kazu
     restart: unless-stopped
+    labels:
+      service_repository: https://github.com/enihsyou/kazu
     command: [metrics, --host=0.0.0.0]
     networks:
       - metrics
