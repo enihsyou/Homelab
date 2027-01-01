@@ -1,6 +1,6 @@
 # T3 Code 配额桥接
 
-T3 Code 的 CLIProxyAPI 来源原生只读取 Codex、Claude 和 Grok 账号。这个服务通过 hub 的管理接口读取其余账号的配额，转成 T3 Code 的 HTTP quota source 格式，并提供网页版进度条面板。
+T3 Code 的 CLIProxyAPI 来源原生只读取 Codex、Claude 和 Grok 账号。这个服务通过 hub 的管理接口读取 Antigravity 和 MiniMax 的配额，转成 T3 Code 的 HTTP quota source 格式，并提供网页版进度条面板。
 
 - `GET /quota`：T3 Code 使用的 JSON。账号按 provider 归入 `providerInstanceId`，顺序、开关、实例 id 映射和隐藏窗口都来自网页面板保存的配置。尚未保存配置时沿用旧默认：每个 provider 只返回 `priority` 最高的一个账号（并列时按文件名），账号顺序按 `priority` 降序、同优先级按 provider 排列；Antigravity 不展示 Claude & GPT (shared) 组（`3p-` 桶）。保存配置后，新出现的账号默认关闭，需要在面板里手动开启。
 - `GET /api/state`：浏览器面板使用的完整状态，包含所有可桥接账号、窗口、配置和 Provider 映射；需要与 `/quota` 相同的 Bearer token。
@@ -8,15 +8,14 @@ T3 Code 的 CLIProxyAPI 来源原生只读取 Codex、Claude 和 Grok 账号。�
 - `GET /`：浏览器面板，每 60 秒刷新；可以拖拽调整账号顺序、开关账号和进度条窗口、修改 Provider 到 T3 实例 id 的映射，修改会自动保存。接口需要令牌时在页面输入一次，保存在浏览器本地。
 - `GET /healthz`：存活检查，不访问 hub。
 
-通过 `GET /v8/management/credentials` 读取账号列表。插件账号使用凭据中的 `quota_plugin_id` 选择对应插件。
+通过 `GET /v8/management/credentials` 读取账号列表。MiniMax 使用账号列表中的 `quota_plugin_id` 查询配额。桥接服务不下载账号凭据文件。
 
 | Provider | 读取方式 |
 | --- | --- |
 | Antigravity | `POST /v8/management/requests/api-call` 调 `retrieveUserQuotaSummary`，daily 失败时回退到 prod |
-| MiniMax 等插件配额 | `POST /v8/management/plugins/<id>/quota`，把返回的 `groups[].buckets[]` 转成窗口 |
-| Copilot | 通过 `GET /v8/management/credentials/download` 下载该账号的 auth 文件，用其中 GitHub 令牌调 `api.github.com/copilot_internal/user`，只展示有限的额度快照 |
+| MiniMax | `POST /v8/management/plugins/<id>/quota`，把返回的 `groups[].buckets[]` 转成窗口 |
 
-Codex、Claude、Grok 由 T3 Code 原生读取并显示为泳道进度条，这里跳过以免重复。禁用账号、缺少项目或令牌的账号会记日志后跳过。令牌只在内存中使用，不写日志也不出现在响应里。
+Codex、Claude、Grok 由 T3 Code 原生读取并显示为泳道进度条，这里跳过以免重复。桥接会跳过禁用账号和缺少项目的 Antigravity 账号。
 
 ## 运行
 

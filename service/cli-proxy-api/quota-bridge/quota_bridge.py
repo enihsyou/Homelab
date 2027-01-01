@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """Serve CLIProxyAPI quotas that T3 Code's built-in hub reader skips.
 
-T3 Code reads Codex, Claude and Grok accounts from CLIProxyAPI hubs natively. This bridge
-covers the remaining providers:
   * Antigravity: /v8/management/requests/api-call -> retrieveUserQuotaSummary
-  * plugin-backed quotas such as MiniMax: /v8/management/plugins/<id>/quota
-  * Copilot: /v8/management/credentials/download -> api.github.com/copilot_internal/user
+  * MiniMax: /v8/management/plugins/<id>/quota
 
 GET /quota returns T3 Code's HTTP quota source payload ({version: 1, accounts: [...]}).
 GET / serves a browser dashboard, and GET /healthz reports liveness.
@@ -32,25 +29,19 @@ from pathlib import Path
 from typing import Any, Callable
 
 DEFAULT_CPA_URL = "https://cli-proxy-api.home.kokomi.site"
-DEFAULT_COPILOT_API_URL = "https://api.github.com/copilot_internal/user"
 QUOTA_HOSTS = (
     "https://daily-cloudcode-pa.googleapis.com",
     "https://cloudcode-pa.googleapis.com",
 )
 QUOTA_PATH = "/v1internal:retrieveUserQuotaSummary"
-COPILOT_USER_AGENT = "copilot/1.0.117 (win32 v24.22.3) term/unknown"
-COPILOT_EDITOR_VERSION = "copilot-cli/1.0.117"
 DEFAULT_CONFIG_PATH = "/data/config.json"
 MAX_CONFIG_BODY = 256 * 1024
 
-# T3 Code's own CLIProxyAPI reader already turns these into native provider pools.
-NATIVE_HUB_PROVIDERS = frozenset({"codex", "claude", "xai"})
 PROVIDER_LABELS = {
     "antigravity": "Antigravity",
     "minimax": "MiniMax",
-    "copilot": "Copilot",
 }
-PROVIDER_ORDER = {"antigravity": 0, "minimax": 1, "copilot": 2}
+PROVIDER_ORDER = {"antigravity": 0, "minimax": 1}
 WINDOWS = {
     "5h": ("session", "5-hour", 300),
     "weekly": ("weekly", "Weekly", 10080),
@@ -61,12 +52,6 @@ OTHER_WINDOW_NAMES = {
     "balance": ("credits", "Credits"),
     "credits": ("credits", "Credits"),
 }
-COPILOT_SNAPSHOT_LABELS = {
-    "premium_interactions": "Premium requests",
-    "chat": "Chat",
-    "completions": "Completions",
-}
-COPILOT_SNAPSHOT_ORDER = {"premium_interactions": 0, "chat": 1, "completions": 2}
 KIND_ORDER = {"session": 0, "weekly": 1, "monthly": 2, "other": 3}
 
 
@@ -143,12 +128,10 @@ class CliproxyApi:
         base_url: str,
         management_key: str,
         timeout: float = 4.0,
-        copilot_api_url: str = DEFAULT_COPILOT_API_URL,
     ) -> None:
         self.base_url = normalize_base_url(base_url)
         self.management_key = management_key
         self.timeout = timeout
-        self.copilot_api_url = copilot_api_url
 
     def _management(self, path: str, body: Any = None) -> Any:
         url = f"{self.base_url}/v8/management/{path}"
@@ -163,13 +146,6 @@ class CliproxyApi:
         if not isinstance(files, list):
             raise BridgeError("hub credentials response has no files list")
         return files
-
-    def download_auth_file(self, name: str) -> dict[str, Any]:
-        query = urllib.parse.urlencode({"name": name})
-        payload = self._management(f"credentials/download?{query}")
-        if not isinstance(payload, dict):
-            raise BridgeError(f"hub auth file download for {name} is not an object")
-        return payload
 
     def quota_fetch(self, plugin_id: str, auth_index: str) -> Any:
         plugin = urllib.parse.quote(plugin_id, safe="")
@@ -201,15 +177,6 @@ class CliproxyApi:
         except json.JSONDecodeError as error:
             raise BridgeError("upstream quota response is not valid JSON") from error
 
-    def copilot_user(self, github_token: str) -> Any:
-        headers = {
-            "Authorization": f"Bearer {github_token}",
-            "Accept": "application/json",
-            "User-Agent": COPILOT_USER_AGENT,
-            "Editor-Version": COPILOT_EDITOR_VERSION,
-        }
-        return read_json(self.copilot_api_url, headers=headers, timeout=self.timeout)
-
 
 def first_present(mapping: dict[str, Any], *keys: str) -> Any:
     for key in keys:
@@ -235,15 +202,6 @@ def parse_iso(value: Any) -> datetime | None:
     if parsed.year <= 1970:
         return None
     return parsed
-
-
-def parse_reset_date(value: Any) -> datetime | None:
-    if not isinstance(value, str) or len(value.strip()) < 10:
-        return None
-    try:
-        return datetime.strptime(value.strip()[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
-    except ValueError:
-        return None
 
 
 def format_iso(value: datetime) -> str:
@@ -427,50 +385,6 @@ def hub_quota_windows(
     return sorted(windows.values(), key=lambda item: (KIND_ORDER.get(item["kind"], 9), item["id"]))
 
 
-def copilot_windows(payload: Any) -> list[dict[str, Any]]:
-    if not isinstance(payload, dict):
-        return []
-    snapshots = payload.get("quota_snapshots")
-    if not isinstance(snapshots, dict):
-        return []
-    reset = parse_reset_date(payload.get("quota_reset_date"))
-    if reset is None:
-        raw_reset_at = payload.get("quota_reset_at")
-        if isinstance(raw_reset_at, (int, float)) and not isinstance(raw_reset_at, bool):
-            if raw_reset_at > 0:
-                reset = datetime.fromtimestamp(raw_reset_at, tz=timezone.utc)
-
-    entries = sorted(
-        snapshots.items(),
-        key=lambda item: (COPILOT_SNAPSHOT_ORDER.get(item[0], 9), item[0]),
-    )
-    windows: list[dict[str, Any]] = []
-    for name, snapshot in entries:
-        if not isinstance(snapshot, dict) or snapshot.get("unlimited") is True:
-            continue
-        if snapshot.get("has_quota") is False:
-            continue
-        percent_remaining = snapshot.get("percent_remaining")
-        if isinstance(percent_remaining, bool) or not isinstance(
-            percent_remaining, (int, float)
-        ):
-            continue
-        remaining = max(0.0, min(100.0, float(percent_remaining)))
-        label_name = COPILOT_SNAPSHOT_LABELS.get(
-            name, name.replace("_", " ").strip().capitalize() or "Quota"
-        )
-        window: dict[str, Any] = {
-            "id": f"copilot-{window_slug(name, len(windows) + 1)}",
-            "kind": "monthly" if reset is not None else "other",
-            "label": f"Copilot · {label_name}",
-            "usedPercent": round(100.0 - remaining, 4),
-        }
-        if reset is not None:
-            window["resetsAt"] = format_iso(reset)
-        windows.append(window)
-    return windows
-
-
 def account_priority(account: dict[str, Any]) -> int:
     value = account.get("priority")
     if isinstance(value, bool):
@@ -639,42 +553,14 @@ def read_plugin_quota_account(
     }
 
 
-def read_copilot_account(client: CliproxyApi, account: dict[str, Any]) -> dict[str, Any]:
-    account_id = str(account.get("id") or account.get("name") or "").strip()
-    if not account_id:
-        raise BridgeError("auth file has no id")
-    file_name = str(account.get("name") or account_id).strip()
-    auth = client.download_auth_file(file_name)
-    metadata = auth.get("metadata") if isinstance(auth.get("metadata"), dict) else {}
-    token = auth.get("refresh_token") or metadata.get("refresh_token")
-    if not isinstance(token, str) or not token.strip():
-        raise BridgeError(f"{account_id}: auth file has no refresh_token")
-
-    payload = client.copilot_user(token.strip())
-    windows = copilot_windows(payload)
-    if not windows:
-        raise BridgeError(f"{account_id}: GitHub reported no finite Copilot quota")
-    login = payload.get("login") if isinstance(payload, dict) else None
-    return {
-        "id": account_id,
-        "label": account_label(account, auth.get("username"), login),
-        "providerInstanceId": "copilot",
-        "windows": windows,
-    }
-
-
 Adapter = Callable[[CliproxyApi, dict[str, Any]], dict[str, Any]]
 
 
 def adapter_for(account: dict[str, Any]) -> Adapter | None:
     provider = str(account.get("provider") or "").strip().lower()
-    if not provider or provider in NATIVE_HUB_PROVIDERS:
-        return None
     if provider == "antigravity":
         return read_antigravity_account
-    if provider == "copilot":
-        return read_copilot_account
-    if account.get("quota_plugin_id"):
+    if provider == "minimax" and account.get("quota_plugin_id"):
         return read_plugin_quota_account
     return None
 
@@ -1089,11 +975,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=float(os.environ.get("CPA_TIMEOUT", "4")),
         help="Upstream request timeout in seconds (default: 4)",
     )
-    parser.add_argument(
-        "--copilot-api-url",
-        default=os.environ.get("COPILOT_API_URL", DEFAULT_COPILOT_API_URL),
-        help=argparse.SUPPRESS,
-    )
     return parser.parse_args(argv)
 
 
@@ -1107,7 +988,6 @@ def main(argv: list[str] | None = None) -> int:
             args.cpa_url,
             args.management_key.strip(),
             timeout=args.timeout,
-            copilot_api_url=args.copilot_api_url,
         )
     except BridgeError as error:
         print(f"Invalid hub URL: {error}", file=sys.stderr)

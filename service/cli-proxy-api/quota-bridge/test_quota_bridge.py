@@ -101,21 +101,6 @@ class FakeHub:
                 if parsed.path == "/v8/management/credentials":
                     self._json(200, {"files": state.files})
                     return
-                if parsed.path == "/v8/management/credentials/download":
-                    query = urllib.parse.parse_qs(parsed.query)
-                    if query.get("name") == ["copilot-1.json"]:
-                        self._json(
-                            200,
-                            {
-                                "refresh_token": "gh-token",
-                                "access_token": "copilot-access-token",
-                                "username": "octo",
-                                "type": "copilot",
-                            },
-                        )
-                        return
-                    self._json(404, {"error": "auth file not found"})
-                    return
                 self._json(404, {"error": "not found"})
 
             def do_POST(self):
@@ -159,52 +144,6 @@ class FakeHub:
         self.thread = start_server(self.server)
         self.port = self.server.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}"
-
-    def close(self):
-        stop_server(self.server, self.thread)
-
-
-class FakeCopilot:
-    def __init__(self, payload):
-        self.payload = payload
-        self.requests = []
-        state = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, fmt, *args):
-                pass
-
-            def do_GET(self):
-                state.requests.append(
-                    {
-                        "path": self.path,
-                        "authorization": self.headers.get("Authorization"),
-                        "user_agent": self.headers.get("User-Agent"),
-                        "editor_version": self.headers.get("Editor-Version"),
-                    }
-                )
-                if (
-                    self.path == "/copilot_internal/user"
-                    and self.headers.get("Authorization") == "Bearer gh-token"
-                ):
-                    body = json.dumps(state.payload).encode("utf-8")
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
-                    return
-                body = b'{"message":"Bad credentials"}'
-                self.send_response(401)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.thread = start_server(self.server)
-        self.port = self.server.server_address[1]
-        self.url = f"http://127.0.0.1:{self.port}/copilot_internal/user"
 
     def close(self):
         stop_server(self.server, self.thread)
@@ -302,30 +241,6 @@ class BridgeTestCase(unittest.TestCase):
                 },
             ],
         }
-        self.copilot_payload = {
-            "login": "octo",
-            "copilot_plan": "individual",
-            "quota_reset_date": "2027-01-01",
-            "quota_snapshots": {
-                "chat": {
-                    "percent_remaining": 100.0,
-                    "unlimited": True,
-                    "has_quota": True,
-                },
-                "completions": {
-                    "percent_remaining": 100.0,
-                    "unlimited": True,
-                    "has_quota": True,
-                },
-                "premium_interactions": {
-                    "percent_remaining": 98.2,
-                    "unlimited": False,
-                    "has_quota": True,
-                    "remaining": 1473,
-                    "entitlement": 1500,
-                },
-            },
-        }
         self.files = [
             {"id": "codex.json", "auth_index": "idx-codex", "provider": "codex"},
             {
@@ -377,12 +292,10 @@ class BridgeTestCase(unittest.TestCase):
             {"id": "mystery.json", "auth_index": "idx-mystery", "provider": "mystery"},
         ]
         self.hub = FakeHub(self.files, self.summary, self.minimax_quota)
-        self.copilot = FakeCopilot(self.copilot_payload)
         self.client = bridge.CliproxyApi(
             f"{self.hub.url}/management.html",
             "hub-key",
             timeout=3,
-            copilot_api_url=self.copilot.url,
         )
         self.config_dir = tempfile.TemporaryDirectory()
         self.config_path = os.path.join(self.config_dir.name, "config.json")
@@ -397,7 +310,6 @@ class BridgeTestCase(unittest.TestCase):
     def tearDown(self):
         stop_server(self.service, self.service_thread)
         self.hub.close()
-        self.copilot.close()
         self.config_dir.cleanup()
 
     def test_quota_endpoint_returns_t3_payload_for_all_supported_providers(self):
@@ -407,11 +319,11 @@ class BridgeTestCase(unittest.TestCase):
         accounts = payload["accounts"]
         self.assertEqual(
             [a["id"] for a in accounts],
-            ["ag-p1.json", "MiniMax-M-Plan-CN.json", "copilot-1.json"],
+            ["ag-p1.json", "MiniMax-M-Plan-CN.json"],
         )
         self.assertEqual(
             [a["providerInstanceId"] for a in accounts],
-            ["antigravity", "minimax", "copilot"],
+            ["antigravity", "minimax"],
         )
         ids = [a["id"] for a in accounts]
         self.assertNotIn("codex.json", ids)
@@ -420,7 +332,7 @@ class BridgeTestCase(unittest.TestCase):
         self.assertNotIn("ag-noproj.json", ids)
         self.assertNotIn("mystery.json", ids)
 
-        antigravity, minimax, copilot = accounts
+        antigravity, minimax = accounts
         self.assertEqual(antigravity["label"], "zz-high@example.com")
         self.assertEqual(
             [w["id"] for w in antigravity["windows"]],
@@ -450,17 +362,6 @@ class BridgeTestCase(unittest.TestCase):
         self.assertEqual(mini_windows["minimax-credits"]["usedPercent"], 6.6667)
         self.assertNotIn("resetsAt", mini_windows["minimax-credits"])
 
-        self.assertEqual(copilot["label"], "octo")
-        self.assertEqual(
-            [w["id"] for w in copilot["windows"]],
-            ["copilot-premium-interactions"],
-        )
-        copilot_window = copilot["windows"][0]
-        self.assertEqual(copilot_window["kind"], "monthly")
-        self.assertEqual(copilot_window["label"], "Copilot · Premium requests")
-        self.assertEqual(copilot_window["usedPercent"], 1.8)
-        self.assertEqual(copilot_window["resetsAt"], "2027-01-01T00:00:00.000Z")
-
         for account in accounts:
             self.assertTrue(account["id"].strip())
             self.assertTrue(account["label"].strip())
@@ -482,14 +383,36 @@ class BridgeTestCase(unittest.TestCase):
         accounts = payload["accounts"]
         self.assertEqual(
             [a["id"] for a in accounts],
-            ["ag-p1.json", "MiniMax-M-Plan-CN.json", "copilot-1.json"],
+            ["ag-p1.json", "MiniMax-M-Plan-CN.json"],
         )
         self.assertEqual(
             [a["providerInstanceId"] for a in accounts],
-            ["antigravity", "acpRegistry_minimax_code", "copilot"],
+            ["antigravity", "acpRegistry_minimax_code"],
         )
 
-    def test_hub_and_copilot_requests(self):
+    def test_quota_and_dashboard_only_query_antigravity_and_minimax(self):
+        self.files.append({
+            "id": "other.json",
+            "provider": "other",
+            "auth_index": "idx-other",
+            "quota_plugin_id": "other-plugin",
+        })
+        for path in ("/quota", "/api/state"):
+            with self.subTest(path=path):
+                self.hub.requests.clear()
+                status, payload = http_json(f"{self.service_url}{path}", token="t3-secret")
+                self.assertEqual(status, 200)
+                self.assertNotIn("copilot-1.json", [a["id"] for a in payload["accounts"]])
+                self.assertEqual(
+                    {r["path"] for r in self.hub.requests},
+                    {
+                        "/v8/management/credentials",
+                        "/v8/management/requests/api-call",
+                        "/v8/management/plugins/cpa-minimax-oauth/quota",
+                    },
+                )
+
+    def test_hub_requests(self):
         status, _ = http_json(f"{self.service_url}/quota", token="t3-secret")
         self.assertEqual(status, 200)
         management_calls = [
@@ -517,19 +440,6 @@ class BridgeTestCase(unittest.TestCase):
         self.assertEqual(len(fetch_calls), 1)
         self.assertEqual(fetch_calls[0]["body"], {"auth_index": "idx-mini"})
 
-        downloads = [
-            r["path"] for r in self.hub.requests if "credentials/download" in r["path"]
-        ]
-        self.assertEqual(len(downloads), 1)
-        self.assertIn("name=copilot-1.json", downloads[0])
-
-        self.assertEqual(len(self.copilot.requests), 1)
-        copilot_request = self.copilot.requests[0]
-        self.assertEqual(copilot_request["path"], "/copilot_internal/user")
-        self.assertEqual(copilot_request["authorization"], "Bearer gh-token")
-        self.assertTrue(copilot_request["user_agent"].startswith("copilot/"))
-        self.assertEqual(copilot_request["editor_version"], "copilot-cli/1.0.117")
-
     def test_bearer_token_health_dashboard_and_404(self):
         status, payload = http_json(f"{self.service_url}/quota")
         self.assertEqual(status, 401)
@@ -548,7 +458,6 @@ class BridgeTestCase(unittest.TestCase):
         page = raw.decode("utf-8")
         self.assertIn("CLIProxyAPI 配额", page)
         self.assertNotIn("ag@example.com", page)
-        self.assertNotIn("gh-token", page)
 
         status, _, _ = http_request(f"{self.service_url}/nope")
         self.assertEqual(status, 404)
@@ -564,11 +473,10 @@ class BridgeTestCase(unittest.TestCase):
                 "ag-p1.json",
                 "MiniMax-M-Plan-CN.json",
                 "ag.json",
-                "copilot-1.json",
             ],
         )
         self.assertEqual(
-            [a["enabled"] for a in accounts], [True, True, False, True]
+            [a["enabled"] for a in accounts], [True, True, False]
         )
         by_id = {a["id"]: a for a in accounts}
         self.assertEqual(by_id["ag.json"]["provider"], "antigravity")
@@ -586,24 +494,19 @@ class BridgeTestCase(unittest.TestCase):
         providers = {p["id"]: p for p in payload["providers"]}
         self.assertEqual(
             [p["id"] for p in payload["providers"]],
-            ["antigravity", "minimax", "copilot"],
+            ["antigravity", "minimax"],
         )
         self.assertEqual(
             [w["id"] for w in providers["minimax"]["windows"]],
             ["minimax-5h", "minimax-weekly", "minimax-credits"],
         )
         self.assertEqual(providers["minimax"]["instanceId"], "minimax")
-        self.assertEqual(
-            [w["id"] for w in providers["copilot"]["windows"]],
-            ["copilot-premium-interactions"],
-        )
 
     def test_saved_config_drives_selection_order_mapping_and_windows(self):
         payload = {
             "version": 1,
             "instanceIdMap": {
                 "minimax": "acpRegistry_minimax_code",
-                "copilot": "ABC Copilot",
             },
             "accounts": [
                 {"id": "copilot-1.json", "enabled": True},
@@ -626,7 +529,6 @@ class BridgeTestCase(unittest.TestCase):
         self.assertEqual(
             [a["id"] for a in accounts],
             [
-                "copilot-1.json",
                 "ag.json",
                 "ag-p1.json",
                 "MiniMax-M-Plan-CN.json",
@@ -634,10 +536,10 @@ class BridgeTestCase(unittest.TestCase):
         )
         self.assertEqual(
             [a["providerInstanceId"] for a in accounts],
-            ["ABC Copilot", "antigravity", "antigravity", "acpRegistry_minimax_code"],
+            ["antigravity", "antigravity", "acpRegistry_minimax_code"],
         )
         self.assertEqual(
-            [w["id"] for w in accounts[3]["windows"]],
+            [w["id"] for w in accounts[2]["windows"]],
             ["minimax-5h", "minimax-credits"],
         )
 
@@ -646,7 +548,6 @@ class BridgeTestCase(unittest.TestCase):
         self.assertEqual(
             [a["id"] for a in state["accounts"]],
             [
-                "copilot-1.json",
                 "ag.json",
                 "ag-p1.json",
                 "MiniMax-M-Plan-CN.json",
@@ -655,7 +556,7 @@ class BridgeTestCase(unittest.TestCase):
         self.assertTrue(all(a["enabled"] for a in state["accounts"]))
         minimax_windows = {
             w["id"]: w["hidden"]
-            for w in state["accounts"][3]["windows"]
+            for w in state["accounts"][2]["windows"]
         }
         self.assertEqual(
             minimax_windows,
@@ -663,7 +564,7 @@ class BridgeTestCase(unittest.TestCase):
         )
         self.assertEqual(
             state["config"]["instanceIdMap"],
-            {"minimax": "acpRegistry_minimax_code", "copilot": "ABC Copilot"},
+            {"minimax": "acpRegistry_minimax_code"},
         )
         self.assertEqual(state["config"]["hiddenWindows"], ["minimax-weekly"])
 
@@ -685,7 +586,7 @@ class BridgeTestCase(unittest.TestCase):
                 [a["providerInstanceId"] for a in accounts],
             )
             self.assertEqual(
-                [w["id"] for w in restarted["accounts"][3]["windows"]],
+                [w["id"] for w in restarted["accounts"][2]["windows"]],
                 ["minimax-5h", "minimax-credits"],
             )
         finally:
@@ -697,7 +598,6 @@ class BridgeTestCase(unittest.TestCase):
                 {"id": "ag.json", "enabled": False},
                 {"id": "ag-p1.json", "enabled": False},
                 {"id": "MiniMax-M-Plan-CN.json", "enabled": True},
-                {"id": "copilot-1.json", "enabled": False},
             ],
             "instanceIdMap": {},
             "hiddenWindows": [],
@@ -707,7 +607,6 @@ class BridgeTestCase(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         hub_before = len(self.hub.requests)
-        copilot_before = len(self.copilot.requests)
         status, quota = http_json(f"{self.service_url}/quota", token="t3-secret")
         self.assertEqual(status, 200)
         self.assertEqual([a["id"] for a in quota["accounts"]], ["MiniMax-M-Plan-CN.json"])
@@ -717,25 +616,15 @@ class BridgeTestCase(unittest.TestCase):
             [],
         )
         self.assertEqual(
-            [
-                r["path"]
-                for r in new_requests
-                if "credentials/download" in r["path"]
-            ],
-            [],
-        )
-        self.assertEqual(
             [r["body"] for r in new_requests if r["path"] == "/v8/management/plugins/cpa-minimax-oauth/quota"],
             [{"auth_index": "idx-mini"}],
         )
-        self.assertEqual(len(self.copilot.requests), copilot_before)
 
     def test_hiding_all_windows_drops_account_from_quota(self):
         payload = {
             "accounts": [
                 {"id": "MiniMax-M-Plan-CN.json", "enabled": True},
                 {"id": "ag-p1.json", "enabled": False},
-                {"id": "copilot-1.json", "enabled": False},
             ],
             "instanceIdMap": {},
             "hiddenWindows": ["minimax-5h", "minimax-weekly", "minimax-credits"],
@@ -785,14 +674,13 @@ class BridgeTestCase(unittest.TestCase):
     def test_quota_query_string_is_accepted(self):
         status, payload = http_json(f"{self.service_url}/quota?fresh=1", token="t3-secret")
         self.assertEqual(status, 200)
-        self.assertEqual(len(payload["accounts"]), 3)
+        self.assertEqual(len(payload["accounts"]), 2)
 
     def test_hub_auth_failure_is_reported_as_502(self):
         bad_client = bridge.CliproxyApi(
             self.hub.url,
             "wrong-key",
             timeout=3,
-            copilot_api_url=self.copilot.url,
         )
         service = ThreadingHTTPServer(
             ("127.0.0.1", 0),
@@ -830,12 +718,12 @@ class MappingTestCase(unittest.TestCase):
         with mock.patch.dict(
             os.environ,
             {
-                "QUOTA_INSTANCE_ID_MAP": " MiniMax = acpRegistry_minimax_code , , bad , copilot=acp_x "
+                "QUOTA_INSTANCE_ID_MAP": " MiniMax = acpRegistry_minimax_code , , bad , antigravity=acp_x "
             },
         ):
             self.assertEqual(
                 bridge.instance_id_overrides(),
-                {"minimax": "acpRegistry_minimax_code", "copilot": "acp_x"},
+                {"minimax": "acpRegistry_minimax_code", "antigravity": "acp_x"},
             )
 
     def test_normalize_config_filters_invalid_entries(self):
@@ -844,7 +732,7 @@ class MappingTestCase(unittest.TestCase):
                 "version": 1,
                 "instanceIdMap": {
                     " MiniMax ": " acp_1 ",
-                    "copilot": "copilot",
+                    "antigravity": "antigravity",
                     "x": 3,
                     "": "y",
                 },
@@ -1018,30 +906,6 @@ class MappingTestCase(unittest.TestCase):
         self.assertEqual(windows["kiro-weekly"]["resetsAt"], "2026-12-28T12:00:00.000Z")
         self.assertEqual(windows["kiro-custom"]["kind"], "other")
         self.assertEqual(windows["kiro-custom"]["label"], "Kiro · custom")
-
-    def test_copilot_windows_skip_unlimited_and_handle_missing_reset(self):
-        payload = {
-            "quota_snapshots": {
-                "premium_interactions": {
-                    "percent_remaining": 75.5,
-                    "unlimited": False,
-                    "has_quota": True,
-                },
-                "chat": {"percent_remaining": 100, "unlimited": True},
-                "empty": {"percent_remaining": 50, "has_quota": False},
-            }
-        }
-        windows = bridge.copilot_windows(payload)
-        self.assertEqual(len(windows), 1)
-        self.assertEqual(windows[0]["id"], "copilot-premium-interactions")
-        self.assertEqual(windows[0]["kind"], "other")
-        self.assertEqual(windows[0]["usedPercent"], 24.5)
-        self.assertNotIn("resetsAt", windows[0])
-        self.assertIsNone(bridge.parse_reset_date("not-a-date"))
-        self.assertEqual(
-            bridge.parse_reset_date("2027-01-01"),
-            datetime(2027, 1, 1, tzinfo=timezone.utc),
-        )
 
 
 if __name__ == "__main__":
